@@ -62,47 +62,42 @@ def setup_tokenizer(cfg: TrainConfig) -> AutoTokenizer:
 # ──────────────────────────────────────────────────────────────────────────────
 
 import os  
+from itertools import chain
 
 def load_and_tokenize(cfg: TrainConfig, tokenizer: AutoTokenizer):
     logger.info(f"Downloading dataset: {cfg.dataset_name} / {cfg.dataset_config_name}")
     raw = load_dataset(cfg.dataset_name, cfg.dataset_config_name)
 
-    # Detect available CPU cores in Kaggle (usually 2 or 4)
-    num_workers = os.cpu_count() 
-
-    def _tokenize(batch):
-        return tokenizer(batch["text"], return_special_tokens_mask=True)
-
-    # 1. Added num_proc and increased batch_size
-    tokenized = raw.map(
-        _tokenize,
-        batched=True,
-        batch_size=4000,       # <-- Process more rows at once in Rust
-        num_proc=num_workers,  # <-- Parallel processing!
-        remove_columns=["text"],
-        desc="Tokenising",
-    )
-
     block = cfg.max_seq_length
-    
-    def _chunk_into_blocks(batch):
-        flat = {k: list(chain.from_iterable(batch[k])) for k in batch}
+    num_workers = os.cpu_count()
+
+    # Combined function: tokenizes AND chunks in one pass per batch
+    def _tokenize_and_chunk(batch):
+        # Step 1: Tokenize right here
+        tokenized = tokenizer(batch["text"], return_special_tokens_mask=True)
+        
+        # Step 2: Chunk immediately
+        flat = {k: list(chain.from_iterable(tokenized[k])) for k in tokenized}
         total = (len(flat["input_ids"]) // block) * block
+        
         return {k: [v[i: i + block] for i in range(0, total, block)]
                 for k, v in flat.items()}
-                
-    # 2. Added num_proc here as well
-    lm_dataset = tokenized.map(
-        _chunk_into_blocks,
+
+    # One single map call does all the heavy lifting
+    lm_dataset = raw.map(
+        _tokenize_and_chunk,
         batched=True,
-        batch_size=4000,       # <-- Process more rows at once
-        num_proc=num_workers,  # <-- Parallel processing!
-        desc="Chunking into blocks",
+        batch_size=4000,
+        num_proc=num_workers,
+        remove_columns=raw["train"].column_names, # Drops 'text' and any other raw metadata columns
+        desc="Tokenizing and Chunking",
     )
 
-    logger.info(f"Dataset ready | train={len(lm_dataset['train'])} samples")
+    logger.info(f"Dataset ready | "
+                f"train={len(lm_dataset['train'])} samples | "
+                f"validation={len(lm_dataset['validation'])} samples | "
+                f"block_size={block}")
     return lm_dataset
-
 # ──────────────────────────────────────────────────────────────────────────────
 # Data Collator
 # ──────────────────────────────────────────────────────────────────────────────
