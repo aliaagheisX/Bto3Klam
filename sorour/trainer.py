@@ -470,12 +470,14 @@ def run_training(cfg: TrainConfig, training_args: TrainingArguments):
 
     # ── LoRA ─────────────────────────────────────────────────────────────────
     lora_config = LoraConfig(
-        r=cfg.lora_r,
-        lora_alpha=cfg.lora_alpha,
-        lora_dropout=cfg.lora_dropout,
-        target_modules=cfg.lora_target_modules,
-        bias="none",
-    )
+    r=cfg.lora_r,
+    lora_alpha=cfg.lora_alpha,
+    lora_dropout=cfg.lora_dropout,
+    target_modules=cfg.lora_target_modules,
+    bias="none",
+    init_lora_weights="pissa",
+    use_rslora=True,
+)
     model = get_peft_model(model, lora_config)
     model.print_trainable_parameters()
 
