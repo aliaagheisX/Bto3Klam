@@ -61,54 +61,47 @@ def setup_tokenizer(cfg: TrainConfig) -> AutoTokenizer:
 # Dataset
 # ──────────────────────────────────────────────────────────────────────────────
 
-def load_and_tokenize(cfg: TrainConfig, tokenizer: AutoTokenizer):
-    """
-    Pipeline:
-      raw text  →  tokenize  →  concatenate  →  split into fixed-length blocks
+import os  
 
-    Returns a DatasetDict with 'train' and 'validation' splits,
-    where every example is exactly cfg.max_seq_length tokens long.
-    """
+def load_and_tokenize(cfg: TrainConfig, tokenizer: AutoTokenizer):
     logger.info(f"Downloading dataset: {cfg.dataset_name} / {cfg.dataset_config_name}")
     raw = load_dataset(cfg.dataset_name, cfg.dataset_config_name)
 
-    # Step 1: tokenize — keep special_tokens_mask so the collator
-    # knows which positions it must not mask
+    # Detect available CPU cores in Kaggle (usually 2 or 4)
+    num_workers = os.cpu_count() 
+
     def _tokenize(batch):
         return tokenizer(batch["text"], return_special_tokens_mask=True)
 
+    # 1. Added num_proc and increased batch_size
     tokenized = raw.map(
         _tokenize,
         batched=True,
+        batch_size=4000,       # <-- Process more rows at once in Rust
+        num_proc=num_workers,  # <-- Parallel processing!
         remove_columns=["text"],
         desc="Tokenising",
     )
 
-    # Step 2: concatenate all token ids into one long stream,
-    # then cut it into non-overlapping blocks of max_seq_length
     block = cfg.max_seq_length
-
     
     def _chunk_into_blocks(batch):
-        # ✅ Optimized: Linear O(N) flattening via itertools
         flat = {k: list(chain.from_iterable(batch[k])) for k in batch}
-        
         total = (len(flat["input_ids"]) // block) * block
         return {k: [v[i: i + block] for i in range(0, total, block)]
                 for k, v in flat.items()}
                 
+    # 2. Added num_proc here as well
     lm_dataset = tokenized.map(
         _chunk_into_blocks,
         batched=True,
+        batch_size=4000,       # <-- Process more rows at once
+        num_proc=num_workers,  # <-- Parallel processing!
         desc="Chunking into blocks",
     )
 
-    logger.info(f"Dataset ready | "
-                f"train={len(lm_dataset['train'])} samples | "
-                f"validation={len(lm_dataset['validation'])} samples | "
-                f"block_size={block}")
+    logger.info(f"Dataset ready | train={len(lm_dataset['train'])} samples")
     return lm_dataset
-
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Data Collator
