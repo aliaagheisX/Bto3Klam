@@ -54,13 +54,14 @@ def _make_conv_bidirectional(conv_module: Lfm2ShortConv) -> None:
 
     # Replace conv with symmetric padding version, copy pretrained weights
     new_conv = nn.Conv1d(
-        in_channels=old_conv.in_channels,
-        out_channels=old_conv.out_channels,
-        kernel_size=kernel_size,
-        groups=old_conv.groups,
-        bias=old_conv.bias is not None,
-        padding=kernel_size // 2,        # symmetric: equal left and right context
-    )
+    in_channels=old_conv.in_channels,
+    out_channels=old_conv.out_channels,
+    kernel_size=kernel_size,
+    groups=old_conv.groups,
+    bias=old_conv.bias is not None,
+    padding=kernel_size // 2,
+).to(device=old_conv.weight.device, dtype=old_conv.weight.dtype) # <-- CRITICAL SAFEGUARD
+  
     new_conv.weight.data.copy_(old_conv.weight.data)
     if old_conv.bias is not None:
         new_conv.bias.data.copy_(old_conv.bias.data)
