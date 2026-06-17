@@ -67,9 +67,6 @@ from itertools import chain
 def load_and_tokenize(cfg: TrainConfig, tokenizer: AutoTokenizer):
     logger.info(f"Downloading dataset: {cfg.dataset_name} / {cfg.dataset_config_name}")
     raw = load_dataset(cfg.dataset_name, cfg.dataset_config_name)
-    def load_and_tokenize(cfg: TrainConfig, tokenizer: AutoTokenizer):
-    logger.info(f"Downloading dataset: {cfg.dataset_name} / {cfg.dataset_config_name}")
-    raw = load_dataset(cfg.dataset_name, cfg.dataset_config_name)
 
     # 1. Randomly sample the Training data (with a safety check for size)
     if "train" in raw:
