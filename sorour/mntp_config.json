@@ -3,7 +3,7 @@
     "torch_dtype": "bfloat16",
     "trust_remote_code": true,
 
-    "dataset_name": "omarSorour123/mixed_arabic_dataset_for_mntp",
+    "dataset_name": "not-lain/wikipedia-small-3000-embedded",
     "dataset_config_name": "default",
     "max_seq_length": 512,
 
@@ -42,8 +42,8 @@
     "gradient_checkpointing": false,
     "do_train": true,
     "do_eval": true,
-    "eval_strategy": "steps",
-    "eval_steps": 200,
+    "eval_strategy": "None",
+    "eval_steps": 0,
     "save_steps": 500,
     "logging_steps": 10,
     "bf16": true,
