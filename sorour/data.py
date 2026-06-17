@@ -68,7 +68,8 @@ def load_and_tokenize(cfg: TrainConfig, tokenizer: AutoTokenizer):
     logger.info(f"Downloading dataset: {cfg.dataset_name} / {cfg.dataset_config_name}")
     raw = load_dataset(cfg.dataset_name, cfg.dataset_config_name)
     if "train" in raw:
-        raw["train"] = raw["train"].select(range(min(1000, len(raw["train"]))))
+        # Shuffles the entire split randomly, then picks the first 200 rows
+        raw["train"] = raw["train"].shuffle(seed=42).select(range(200))
 
     # --- FIX: Unconditionally create validation split if missing ---
     if "validation" not in raw:
