@@ -68,18 +68,15 @@ def load_and_tokenize(cfg: TrainConfig, tokenizer: AutoTokenizer):
     logger.info(f"Downloading dataset: {cfg.dataset_name} / {cfg.dataset_config_name}")
     raw = load_dataset(cfg.dataset_name, cfg.dataset_config_name)
 
-    # --- FIX: Automatically create a validation split if missing ---
+    # --- FIX: Unconditionally create validation split if missing ---
     if "validation" not in raw:
-        if cfg.do_eval:
-            logger.info("Validation split not found. Creating a 5% validation split from the train set.")
-            split_dataset = raw["train"].train_test_split(test_size=0.05, seed=42)
-            from datasets import DatasetDict
-            raw = DatasetDict({
-                "train": split_dataset["train"],
-                "validation": split_dataset["test"]
+        logger.info("Validation split not found. Automatically creating a 5% validation split from the train set.")
+        split_dataset = raw["train"].train_test_split(test_size=0.05, seed=42)
+        from datasets import DatasetDict
+        raw = DatasetDict({
+            "train": split_dataset["train"],
+            "validation": split_dataset["test"]
             })
-        else:
-            logger.info("Validation split not found, but evaluation is disabled.")
 
     block = cfg.max_seq_length
     num_workers = os.cpu_count()
@@ -106,7 +103,7 @@ def load_and_tokenize(cfg: TrainConfig, tokenizer: AutoTokenizer):
         desc="Tokenizing and Chunking",
     )
 
-    # --- FIX: Defensive logging in case validation is still missing ---
+    # Defensive logging
     train_len = len(lm_dataset['train'])
     val_len = len(lm_dataset['validation']) if 'validation' in lm_dataset else 0
 
@@ -114,8 +111,7 @@ def load_and_tokenize(cfg: TrainConfig, tokenizer: AutoTokenizer):
                 f"train={train_len} samples | "
                 f"validation={val_len} samples | "
                 f"block_size={block}")
-    return lm_dataset# ──────────────────────────────────────────────────────────────────────────────
-# Data Collator
+    return lm_dataset# Data Collator
 # ──────────────────────────────────────────────────────────────────────────────
 
 class AllMaskDataCollator(DataCollatorForLanguageModeling):
