@@ -67,19 +67,34 @@ from itertools import chain
 def load_and_tokenize(cfg: TrainConfig, tokenizer: AutoTokenizer):
     logger.info(f"Downloading dataset: {cfg.dataset_name} / {cfg.dataset_config_name}")
     raw = load_dataset(cfg.dataset_name, cfg.dataset_config_name)
-    if "train" in raw:
-        # Shuffles the entire split randomly, then picks the first 200 rows
-        raw["train"] = raw["train"].shuffle(seed=42).select(range(200))
+    def load_and_tokenize(cfg: TrainConfig, tokenizer: AutoTokenizer):
+    logger.info(f"Downloading dataset: {cfg.dataset_name} / {cfg.dataset_config_name}")
+    raw = load_dataset(cfg.dataset_name, cfg.dataset_config_name)
 
-    # --- FIX: Unconditionally create validation split if missing ---
-    if "validation" not in raw:
+    # 1. Randomly sample the Training data (with a safety check for size)
+    if "train" in raw:
+        train_cap = min(1000000, len(raw["train"])) # Prevents IndexError if dataset is small
+        raw["train"] = raw["train"].shuffle(seed=42).select(range(train_cap))
+
+    # 2. Handle Validation data
+    if "validation" in raw:
+        # If the dataset ALREADY has a validation split, shuffle and cap it randomly
+        val_cap = min(15000, len(raw["validation"])) # Adjust 50k to whatever cap you want
+        raw["validation"] = raw["validation"].shuffle(seed=42).select(range(val_cap))
+        
+    else:
+        # If the dataset is MISSING a validation split, create one dynamically
         logger.info("Validation split not found. Automatically creating a 5% validation split from the train set.")
+        
+        # NOTE: .train_test_split() automatically shuffles and selects rows 
+        # completely at random using the seed provided!
         split_dataset = raw["train"].train_test_split(test_size=0.05, seed=42)
+        
         from datasets import DatasetDict
         raw = DatasetDict({
             "train": split_dataset["train"],
-            "validation": split_dataset["test"]
-            })
+            "validation": split_dataset["test"] # This is now a random subset
+        })
 
     block = cfg.max_seq_length
     num_workers = os.cpu_count()
