@@ -42,7 +42,7 @@
     "gradient_checkpointing": false,
     "do_train": true,
     "do_eval": true,
-    "eval_strategy": "None",
+    "eval_strategy": "No",
     "eval_steps": 0,
     "save_steps": 500,
     "logging_steps": 10,
