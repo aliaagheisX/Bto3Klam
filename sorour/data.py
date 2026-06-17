@@ -66,7 +66,7 @@ from itertools import chain
 
 def load_and_tokenize(cfg: TrainConfig, tokenizer: AutoTokenizer):
     logger.info(f"Downloading dataset: {cfg.dataset_name} / {cfg.dataset_config_name}")
-    raw = load_dataset(cfg.dataset_name, cfg.dataset_config_name)
+    raw = load_dataset(cfg.dataset_name, cfg.dataset_config_name,split="train[:1000])
 
     # --- FIX: Unconditionally create validation split if missing ---
     if "validation" not in raw:
