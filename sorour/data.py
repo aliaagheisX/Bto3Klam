@@ -70,13 +70,13 @@ def load_and_tokenize(cfg: TrainConfig, tokenizer: AutoTokenizer):
 
     # 1. Randomly sample the Training data (with a safety check for size)
     if "train" in raw:
-        train_cap = min(500, len(raw["train"])) # Prevents IndexError if dataset is small
+        train_cap = min(1000000, len(raw["train"])) # Prevents IndexError if dataset is small
         raw["train"] = raw["train"].shuffle(seed=42).select(range(train_cap))
 
     # 2. Handle Validation data
     if "validation" in raw:
         # If the dataset ALREADY has a validation split, shuffle and cap it randomly
-        val_cap = min(100, len(raw["validation"])) # Adjust 50k to whatever cap you want
+        val_cap = min(15000, len(raw["validation"])) # Adjust 50k to whatever cap you want
         raw["validation"] = raw["validation"].shuffle(seed=42).select(range(val_cap))
         
     else:
