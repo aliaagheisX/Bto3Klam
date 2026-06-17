@@ -68,6 +68,19 @@ def load_and_tokenize(cfg: TrainConfig, tokenizer: AutoTokenizer):
     logger.info(f"Downloading dataset: {cfg.dataset_name} / {cfg.dataset_config_name}")
     raw = load_dataset(cfg.dataset_name, cfg.dataset_config_name)
 
+    # --- FIX: Automatically create a validation split if missing ---
+    if "validation" not in raw:
+        if cfg.do_eval:
+            logger.info("Validation split not found. Creating a 5% validation split from the train set.")
+            split_dataset = raw["train"].train_test_split(test_size=0.05, seed=42)
+            from datasets import DatasetDict
+            raw = DatasetDict({
+                "train": split_dataset["train"],
+                "validation": split_dataset["test"]
+            })
+        else:
+            logger.info("Validation split not found, but evaluation is disabled.")
+
     block = cfg.max_seq_length
     num_workers = os.cpu_count()
 
@@ -89,16 +102,19 @@ def load_and_tokenize(cfg: TrainConfig, tokenizer: AutoTokenizer):
         batched=True,
         batch_size=4000,
         num_proc=num_workers,
-        remove_columns=raw["train"].column_names, # Drops 'text' and any other raw metadata columns
+        remove_columns=raw["train"].column_names, # Drops raw metadata columns safely
         desc="Tokenizing and Chunking",
     )
 
+    # --- FIX: Defensive logging in case validation is still missing ---
+    train_len = len(lm_dataset['train'])
+    val_len = len(lm_dataset['validation']) if 'validation' in lm_dataset else 0
+
     logger.info(f"Dataset ready | "
-                f"train={len(lm_dataset['train'])} samples | "
-                f"validation={len(lm_dataset['validation'])} samples | "
+                f"train={train_len} samples | "
+                f"validation={val_len} samples | "
                 f"block_size={block}")
-    return lm_dataset
-# ──────────────────────────────────────────────────────────────────────────────
+    return lm_dataset# ──────────────────────────────────────────────────────────────────────────────
 # Data Collator
 # ──────────────────────────────────────────────────────────────────────────────
 
