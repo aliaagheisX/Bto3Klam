@@ -8,8 +8,8 @@
     "max_seq_length": 512,
 
     "mlm_probability": 0.20,
-    "mask_token_type": "blank",
-    "data_collator_type": "default",
+    "mask_token_type": "mask",
+    "data_collator_type": "all_mask"
 
     "lora_r": 32,
     "lora_alpha": 16,
