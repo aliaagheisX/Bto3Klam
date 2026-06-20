@@ -303,6 +303,14 @@ class Lfm2BiForMaskedLM(Lfm2PreTrainedModel):
     def set_input_embeddings(self, value):
         self.model.embed_tokens = value
 
+  # ── ADD THESE TWO METHODS HERE ──────────────────────────────────────────
+    def get_output_embeddings(self):
+        """Allows HF resize_token_embeddings to locate and expand the LM head."""
+        return self.lm_head
+
+    def set_output_embeddings(self, new_embeddings):
+        """Allows HF resize_token_embeddings to update the expanded LM head."""
+        self.lm_head = new_embeddings
     def forward(
         self,
         input_ids: torch.LongTensor = None,
