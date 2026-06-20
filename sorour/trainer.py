@@ -473,7 +473,6 @@ def run_training(cfg: TrainConfig, training_args: TrainingArguments):
     r=cfg.lora_r,
     lora_alpha=cfg.lora_alpha,
     lora_dropout=cfg.lora_dropout,
-    target_modules=cfg.lora_target_modules,
     bias="none",
     init_lora_weights="pissa",
     use_rslora=True,
