@@ -477,6 +477,7 @@ def run_training(cfg: TrainConfig, training_args: TrainingArguments):
     bias="none",
     init_lora_weights="pissa",
     use_rslora=True,
+    modules_to_save=["embed_tokens", "lm_head"], 
 )
     model = get_peft_model(model, lora_config)
     model.print_trainable_parameters()
