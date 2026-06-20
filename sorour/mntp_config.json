@@ -9,7 +9,7 @@
 
     "mlm_probability": 0.20,
     "mask_token_type": "mask",
-    "data_collator_type": "all_mask"
+    "data_collator_type": "all_mask",
 
     "lora_r": 32,
     "lora_alpha": 16,
