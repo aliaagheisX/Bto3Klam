@@ -39,15 +39,16 @@ def setup_tokenizer(cfg: TrainConfig) -> AutoTokenizer:
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    # MNTP requires a mask token
+    # MNTP requires a dedicated mask token
     if tokenizer.mask_token is None:
         if cfg.mask_token_type == "blank":
-            tokenizer.mask_token = "_"
+            # Avoid using standard characters like "_". Use a clean special token string instead.
+            tokenizer.add_special_tokens({"mask_token": "<blank>"})
         elif cfg.mask_token_type == "eos":
             tokenizer.mask_token = tokenizer.eos_token
         elif cfg.mask_token_type == "mask":
-            tokenizer.add_tokens(["<<mask>"])
-            tokenizer.mask_token = "<mask>"
+            # Fixed typo: Cleanly registers <mask> as a native special token attribute
+            tokenizer.add_special_tokens({"mask_token": "<mask>"})
         else:
             raise ValueError(f"Unknown mask_token_type: {cfg.mask_token_type!r}")
 
