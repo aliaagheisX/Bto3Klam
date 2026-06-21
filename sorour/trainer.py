@@ -31,11 +31,15 @@ Training loop
   We inject our optimizer + scheduler explicitly via optimizers= argument.
 """
 
+import json
 import logging
 import os
+import random
+import shutil
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple, Union
 
+import numpy as np
 import torch
 from torch.optim import AdamW
 from transformers import (
@@ -432,6 +436,129 @@ class MNTPTrainer(Trainer):
         if self.processing_class is not None:
             self.processing_class.save_pretrained(output_dir)
         torch.save(self.args, os.path.join(output_dir, "training_args.bin"))
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _seed_everything(seed: int) -> None:
+    """
+    Set identical seeds across Python, NumPy, PyTorch (CPU + GPU) for
+    fully reproducible training runs.
+    """
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    # Makes CUDA deterministic (slight perf cost — remove for speed-critical runs)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark     = False
+    logger.info(f"Global seed set to {seed}")
+
+
+def _setup_wandb(cfg: TrainConfig) -> None:
+    """
+    Initialise Weights & Biases for the training run.
+    The API key is read from cfg.wandb_api_key (config file) or the
+    WANDB_API_KEY environment variable — whichever is set.
+    """
+    try:
+        import wandb
+    except ImportError:
+        logger.warning("wandb not installed — skipping W&B logging. Run: pip install wandb")
+        return
+
+    # Prefer the env var so secrets are never written to disk
+    api_key = os.environ.get("WANDB_API_KEY") or cfg.wandb_api_key or None
+    if api_key:
+        wandb.login(key=api_key, relogin=False)
+    else:
+        logger.warning(
+            "No W&B API key found in config (wandb_api_key) or env (WANDB_API_KEY). "
+            "W&B will run in anonymous mode."
+        )
+
+    wandb.init(
+        project=cfg.wandb_project,
+        name=cfg.wandb_run_name,
+        entity=cfg.wandb_entity or None,
+        config={
+            "model": cfg.model_name_or_path,
+            "lora_r": cfg.lora_r,
+            "lora_alpha": cfg.lora_alpha,
+            "optimizer": cfg.optimizer_type,
+            "lr": cfg.learning_rate,
+            "steps": cfg.stop_after_n_steps,
+            "mlm_probability": cfg.mlm_probability,
+            "seed": cfg.seed,
+        },
+        resume="allow",
+    )
+    logger.info(f"W&B run initialised: {wandb.run.name} (project={cfg.wandb_project})")
+
+
+def _push_merged_to_hub(
+    merged_model,
+    tokenizer,
+    cfg: TrainConfig,
+    modeling_source_path: str,
+) -> None:
+    """
+    Inject auto_map into config.json, bundle the custom modeling file, and
+    upload the merged model directory to HF Hub.
+    """
+    try:
+        from huggingface_hub import HfApi, login
+    except ImportError:
+        logger.error(
+            "huggingface_hub not installed — cannot push to Hub. Run: pip install huggingface_hub"
+        )
+        return
+
+    # Authenticate
+    token = os.environ.get("HF_TOKEN") or cfg.hub_token or None
+    if token:
+        login(token=token)
+    else:
+        logger.warning("No HF token found — push may fail for private repos.")
+
+    upload_dir = os.path.join(os.path.dirname(cfg.modeling_source_path) or ".",
+                              "merged_upload")
+    os.makedirs(upload_dir, exist_ok=True)
+
+    logger.info(f"Saving merged model for upload to {upload_dir} …")
+    merged_model.save_pretrained(upload_dir, safe_serialization=True)
+    tokenizer.save_pretrained(upload_dir)
+
+    # Inject auto_map so HF knows to use the custom class with trust_remote_code
+    config_path = os.path.join(upload_dir, "config.json")
+    with open(config_path) as f:
+        config_data = json.load(f)
+    config_data["auto_map"] = {
+        "AutoModelForMaskedLM": "modeling_lfm2_bi.Lfm2BiForMaskedLM"
+    }
+    with open(config_path, "w") as f:
+        json.dump(config_data, f, indent=2)
+
+    # Bundle the custom architecture file
+    if os.path.isfile(modeling_source_path):
+        shutil.copy(modeling_source_path, os.path.join(upload_dir, "modeling_lfm2_bi.py"))
+        logger.info("Copied modeling_lfm2_bi.py into upload directory.")
+    else:
+        logger.warning(f"modeling_source_path {modeling_source_path!r} not found — skipping copy.")
+
+    # Create repo and upload
+    api = HfApi()
+    api.create_repo(repo_id=cfg.hub_model_id, exist_ok=True, repo_type="model")
+    api.upload_folder(
+        folder_path=upload_dir,
+        repo_id=cfg.hub_model_id,
+        repo_type="model",
+    )
+    logger.info(f"🚀 Merged model pushed to https://huggingface.co/{cfg.hub_model_id}")
+
+
 # ---------------------------------------------------------------------------
 # Main training entrypoint
 # ---------------------------------------------------------------------------
@@ -444,17 +571,30 @@ def run_training(cfg: TrainConfig, training_args: TrainingArguments):
         cfg:           TrainConfig (all model/data/optimizer settings)
         training_args: HF TrainingArguments (batch size, output dir, bf16, …)
     """
-    set_seed(training_args.seed)
+    # ── Reproducibility ──────────────────────────────────────────────────────
+    # cfg.seed is the canonical seed; keep training_args.seed in sync too.
+    seed = cfg.seed
+    _seed_everything(seed)
+    # HF set_seed covers transformers-internal RNG (data sampler, etc.)
+    set_seed(seed)
 
-    # ── Imports here to avoid circular deps ──────────────────────────────────
+    # ── Weights & Biases ──────────────────────────────────────────────────────
+    if cfg.use_wandb:
+        os.environ["WANDB_PROJECT"] = cfg.wandb_project
+        _setup_wandb(cfg)
+    else:
+        # Disable W&B entirely so HF Trainer doesn’t auto-detect it
+        os.environ["WANDB_DISABLED"] = "true"
+
+    # ── Imports (kept local to avoid circular deps) ──────────────────────────
     from modeling_lfm2_bi import Lfm2BiForMaskedLM
     from peft import LoraConfig, get_peft_model
     from transformers import AutoTokenizer
 
     # ── Tokenizer ────────────────────────────────────────────────────────────
-    # ✅ Initialize via unified setup_tokenizer function
     tokenizer = setup_tokenizer(cfg)
-    # ── Model ─────────────────────────────────────────────────────────────── 
+
+    # ── Model ───────────────────────────────────────────────────────────────
     dtype_map   = {"bfloat16": torch.bfloat16, "float16": torch.float16}
     torch_dtype = dtype_map.get(cfg.torch_dtype, torch.bfloat16)
 
@@ -468,17 +608,17 @@ def run_training(cfg: TrainConfig, training_args: TrainingArguments):
     if len(tokenizer) > model.get_input_embeddings().weight.shape[0]:
         model.resize_token_embeddings(len(tokenizer))
 
-    # ── LoRA ─────────────────────────────────────────────────────────────────
+    # ── LoRA ───────────────────────────────────────────────────────────────
     lora_config = LoraConfig(
-    r=cfg.lora_r,
-    lora_alpha=cfg.lora_alpha,
-    lora_dropout=cfg.lora_dropout,
-    target_modules=cfg.lora_target_modules,
-    bias="none",
-    init_lora_weights="pissa",
-    use_rslora=True,
-    modules_to_save=["embed_tokens", "lm_head"], 
-)
+        r=cfg.lora_r,
+        lora_alpha=cfg.lora_alpha,
+        lora_dropout=cfg.lora_dropout,
+        target_modules=cfg.lora_target_modules,
+        bias="none",
+        init_lora_weights="pissa",
+        use_rslora=True,
+        modules_to_save=["embed_tokens", "lm_head"],
+    )
     model = get_peft_model(model, lora_config)
     model.print_trainable_parameters()
 
@@ -486,14 +626,24 @@ def run_training(cfg: TrainConfig, training_args: TrainingArguments):
         model.enable_input_require_grads()
 
     # ── Dataset ───────────────────────────────────────────────────────────────
-    # ✅ Build eager packed blocks and dynamically assign chosen collator mode
     dataset_dict = load_and_tokenize(cfg, tokenizer)
-    collator = build_data_collator(cfg, tokenizer)
+    collator     = build_data_collator(cfg, tokenizer)
 
-    # ── Optimizer + Scheduler ────────────────────────────────────────────────
-    optimizer  = build_optimizer(model, cfg)
+    # ── Optimizer + Scheduler ──────────────────────────────────────────────────
+    optimizer   = build_optimizer(model, cfg)
     total_steps = cfg.stop_after_n_steps
-    scheduler  = build_scheduler(optimizer, cfg, total_steps)
+    scheduler   = build_scheduler(optimizer, cfg, total_steps)
+
+    # ── Best-checkpoint tracking via TrainingArguments ────────────────────────
+    # load_best_model_at_end=True in mntp_config.json means the Trainer will:
+    #   1. Evaluate every eval_steps
+    #   2. Save any checkpoint that beats the current best eval_loss
+    #   3. Restore the best checkpoint automatically before we call save_model()
+    # This is configured in mntp_config.json via:
+    #   "load_best_model_at_end": true
+    #   "metric_for_best_model": "eval_loss"
+    #   "greater_is_better": false
+    # No code changes needed here — just document it clearly.
 
     # ── Trainer ───────────────────────────────────────────────────────────────
     last_ckpt = None
@@ -503,34 +653,75 @@ def run_training(cfg: TrainConfig, training_args: TrainingArguments):
             logger.info(f"Resuming from: {last_ckpt}")
 
     trainer = MNTPTrainer(
-    model=model,
-    args=training_args,
-    train_dataset=dataset_dict["train"],           # ◄─ Changed from dataset to dataset_dict["train"]
-    eval_dataset=dataset_dict.get("validation"),   # ◄─ Added validation split tracking
-    data_collator=collator,
-    processing_class=tokenizer,
-    optimizers=(optimizer, scheduler),
-    callbacks=[StopAfterNSteps(cfg.stop_after_n_steps)],
-)
+        model=model,
+        args=training_args,
+        train_dataset=dataset_dict["train"],
+        eval_dataset=dataset_dict.get("validation"),
+        data_collator=collator,
+        processing_class=tokenizer,
+        optimizers=(optimizer, scheduler),
+        callbacks=[StopAfterNSteps(cfg.stop_after_n_steps)],
+    )
 
-    # ── Train ─────────────────────────────────────────────────────────────────
+    # ── Train ───────────────────────────────────────────────────────────────
     logger.info("=" * 60)
     logger.info(f"Model        : {cfg.model_name_or_path}")
+    logger.info(f"Seed         : {seed}")
     logger.info(f"Optimizer    : {cfg.optimizer_type}")
     logger.info(f"LR           : {cfg.learning_rate} ({cfg.lr_scheduler_type})")
     logger.info(f"Steps        : {cfg.stop_after_n_steps}  |  warmup: {cfg.warmup_steps}")
     logger.info(f"Batch/device : {training_args.per_device_train_batch_size}")
     logger.info(f"Grad accum   : {training_args.gradient_accumulation_steps}")
     logger.info(f"LoRA r/alpha : {cfg.lora_r}/{cfg.lora_alpha}")
+    logger.info(f"W&B          : {'enabled' if cfg.use_wandb else 'disabled'}")
+    logger.info(f"Push to Hub  : {'enabled → ' + cfg.hub_model_id if cfg.push_to_hub else 'disabled'}")
     logger.info("=" * 60)
 
     train_result = trainer.train(resume_from_checkpoint=last_ckpt)
+
+    # trainer.save_model() respects load_best_model_at_end — it restores the
+    # best checkpoint first, then saves. The adapter saved here is the BEST one.
     trainer.save_model()
 
+    # ── Merge best checkpoint → save locally ───────────────────────────────
+    merged_dir = os.path.join(training_args.output_dir, "merged")
+    logger.info(f"Merging best LoRA adapter into base weights → {merged_dir}")
+    merged_model = None
+    try:
+        merged_model = trainer.model.merge_and_unload()
+        merged_model.save_pretrained(merged_dir, safe_serialization=True)
+        tokenizer.save_pretrained(merged_dir)
+        logger.info(f"Merged model saved to {merged_dir}")
+    except Exception as e:
+        logger.warning(
+            f"merge_and_unload() failed ({e}); "
+            f"adapter-only checkpoint still at {training_args.output_dir}"
+        )
+
+    # ── Upload merged model to HF Hub ───────────────────────────────────
+    if cfg.push_to_hub and merged_model is not None:
+        if not cfg.hub_model_id:
+            logger.warning("push_to_hub=true but hub_model_id is empty — skipping upload.")
+        else:
+            _push_merged_to_hub(
+                merged_model=merged_model,
+                tokenizer=tokenizer,
+                cfg=cfg,
+                modeling_source_path=cfg.modeling_source_path,
+            )
+
+    # ── Metrics ───────────────────────────────────────────────────────────────
     metrics = train_result.metrics
     trainer.log_metrics("train", metrics)
     trainer.save_metrics("train", metrics)
     logger.info(f"Done | loss={metrics.get('train_loss', 0):.4f}")
 
-    return trainer
+    # Finish W&B run cleanly so all data is flushed before process exits
+    if cfg.use_wandb:
+        try:
+            import wandb
+            wandb.finish()
+        except Exception:
+            pass
 
+    return trainer
