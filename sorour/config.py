@@ -3,7 +3,7 @@ config.py — Master blueprint for custom MNTP parameters.
 Matches your JSON schema perfectly so reflection loading never drops a key.
 """
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Optional, Union
 
 
 @dataclass
@@ -56,3 +56,21 @@ class TrainConfig:
 
     # ── Training Limits ──────────────────────────────────────────────────────
     stop_after_n_steps: int  = 1000
+
+    # ── Reproducibility ──────────────────────────────────────────────────────
+    seed: int = 42
+
+    # ── Weights & Biases Logging ─────────────────────────────────────────────
+    use_wandb: bool              = False
+    wandb_api_key: str           = ""           # set via config or env var
+    wandb_project: str           = "lfm2-mntp"
+    wandb_run_name: Optional[str] = None        # auto-generated if None
+    wandb_entity: Optional[str]  = None         # your W&B username / team
+
+    # ── HuggingFace Hub Upload ────────────────────────────────────────────────
+    push_to_hub: bool            = False
+    hub_model_id: str            = ""           # e.g. "omarSorour123/lfm2.5_mntp_arabic"
+    hub_token: str               = ""           # HF write token (or set HF_TOKEN env var)
+    # Path to modeling_lfm2_bi.py so it can be bundled with the uploaded model.
+    # Defaults to the file sitting next to this config at runtime.
+    modeling_source_path: str    = "modeling_lfm2_bi.py"
