@@ -538,6 +538,7 @@ def _push_merged_to_hub(
     config_data["auto_map"] = {
         "AutoModelForMaskedLM": "modeling_lfm2_bi.Lfm2BiForMaskedLM"
     }
+    config_data["architectures"] = ["Lfm2BiForMaskedLM"]
     with open(config_path, "w") as f:
         json.dump(config_data, f, indent=2)
 
