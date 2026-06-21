@@ -651,7 +651,7 @@ def run_training(cfg: TrainConfig, training_args: TrainingArguments):
         last_ckpt = get_last_checkpoint(training_args.output_dir)
         if last_ckpt:
             logger.info(f"Resuming from: {last_ckpt}")
-
+    training_args.push_to_hub = False
     trainer = MNTPTrainer(
         model=model,
         args=training_args,
