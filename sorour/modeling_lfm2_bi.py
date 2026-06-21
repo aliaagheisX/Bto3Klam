@@ -109,13 +109,16 @@ class Lfm2BiModel(Lfm2Model):
         # It is called in from_pretrained after weights are loaded.
 
     def _make_bidirectional(self) -> None:
-        """Convert all conv layers in-place. Call once after weights are loaded."""
+        """Convert all conv layers in-place and disable causal masking in attention layers."""
         converted = 0
         for layer in self.layers:
             if not layer.is_attention_layer and hasattr(layer, "conv"):
                 _make_conv_bidirectional(layer.conv)
                 converted += 1
-        print(f"[Lfm2BiModel] Converted {converted} conv layers to bidirectional.")
+            elif layer.is_attention_layer and hasattr(layer, "self_attn"):
+                if hasattr(layer.self_attn, "is_causal"):
+                    layer.self_attn.is_causal = False
+        print(f"[Lfm2BiModel] Converted {converted} conv layers to bidirectional and disabled causal attention masking.")
 
     @classmethod
     def from_pretrained(cls, pretrained_model_name_or_path, *model_args, **kwargs):
@@ -245,17 +248,22 @@ class Lfm2BiModel(Lfm2Model):
 
 class Lfm2BiForMaskedLM(Lfm2PreTrainedModel):
     """
-    Lfm2BiModel wrapped with an LM head for standard MLM (MNTP).
+    Lfm2BiModel wrapped with an LM head for MNTP (Masked Next Token Prediction).
 
-    Standard MLM objective: given a masked input, predict the original token
-    at each masked position using bidirectional context.
+    LLM2Vec MNTP insight: a decoder LM trains position i to predict token[i+1],
+    so hidden[i] "points toward" the next token. After bidirectional conversion,
+    hidden[k-1] has full left+right context and is the natural place to predict
+    the masked token[k] — preserving the pretrained LM head's learned mapping.
 
-        logits[:, i, :] = lm_head(hidden[:, i, :])
+    forward() shift:
+        logits[:, k, :] = lm_head(hidden[:, k-1, :])
 
-    No positional shift is applied. The DataCollatorForLanguageModeling
-    sets label[i] = original_token[i] for masked positions, so hidden[i]
-    (which has full bidirectional context after the backbone conversion)
-    is the correct representation to project through the LM head.
+    This is consistent with the DataCollatorForLanguageModeling labels:
+        labels[k] = original_token[k]  (at masked positions)
+    so the loss is: CE(lm_head(hidden[k-1]), original_token[k]).
+
+    Using hidden[k] directly (standard MLM) would feed the LM head a <mask>
+    token embedding it was never pretrained on, causing a distribution mismatch.
     """
 
     def __init__(self, config):
@@ -340,10 +348,19 @@ class Lfm2BiForMaskedLM(Lfm2PreTrainedModel):
 
         hidden_states = outputs.last_hidden_state  # (B, T, D)
 
-        # Standard MLM: predict original token at position i from hidden[i].
-        # hidden[i] has full bidirectional context (left + right) after the
-        # Lfm2BiModel backbone conversion — no positional shift needed.
-        logits = self.lm_head(hidden_states)  # (B, T, vocab_size)
+        # LLM2Vec MNTP shift: predict token[k] from hidden[k-1].
+        #
+        # Rationale: the pretrained LM head maps hidden[i] → next_token[i+1].
+        # After bidirectional conversion, hidden[k-1] has full left+right context
+        # and is the natural representation to predict masked token[k].
+        # Using hidden[k] directly would feed a <mask> embedding the LM head
+        # was never trained on — causing a distribution mismatch.
+        #
+        # Prepend a zero vector for position 0 (no left context available),
+        # drop the last hidden state (no token to predict after EOS).
+        zero    = torch.zeros_like(hidden_states[:, :1, :])           # (B, 1, D)
+        shifted = torch.cat([zero, hidden_states[:, :-1, :]], dim=1)  # (B, T, D)
+        logits  = self.lm_head(shifted)                               # (B, T, vocab_size)
 
         loss = None
         if labels is not None:
