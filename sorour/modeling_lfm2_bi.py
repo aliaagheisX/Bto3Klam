@@ -328,16 +328,8 @@ class Lfm2BiForMaskedLM(Lfm2PreTrainedModel):
         return_dict: bool = True,
         **kwargs,
     ) -> MaskedLMOutput:
-        """
-        Args:
-            input_ids:    (B, T) with mask tokens replacing ~20% of tokens
-            attention_mask: (B, T) binary, 1=real token, 0=padding
-            labels:       (B, T) original token ids at masked positions, -100 elsewhere
-                          (produced by DataCollatorForLanguageModeling)
-
-        Returns:
-            MaskedLMOutput with loss, logits, hidden_states
-        """
+        
+        # 1. Get hidden states from your bidirectional backbone
         outputs = self.model(
             input_ids=input_ids,
             attention_mask=attention_mask,
@@ -346,33 +338,32 @@ class Lfm2BiForMaskedLM(Lfm2PreTrainedModel):
             **kwargs,
         )
 
-        hidden_states = outputs.last_hidden_state  # (B, T, D)
+        hidden_states = outputs.last_hidden_state  # Shape: (batch_size, sequence_length, hidden_dim)
 
-        # LLM2Vec MNTP shift: predict token[k] from hidden[k-1].
-        #
-        # Rationale: the pretrained LM head maps hidden[i] → next_token[i+1].
-        # After bidirectional conversion, hidden[k-1] has full left+right context
-        # and is the natural representation to predict masked token[k].
-        # Using hidden[k] directly would feed a <mask> embedding the LM head
-        # was never trained on — causing a distribution mismatch.
-        #
-        # Prepend a zero vector for position 0 (no left context available),
-        # drop the last hidden state (no token to predict after EOS).
-        zero    = torch.zeros_like(hidden_states[:, :1, :])           # (B, 1, D)
-        shifted = torch.cat([zero, hidden_states[:, :-1, :]], dim=1)  # (B, T, D)
-        logits  = self.lm_head(shifted)                               # (B, T, vocab_size)
+        # 2. Compute raw logits for all positions
+        raw_logits = self.lm_head(hidden_states)   # Shape: (batch_size, sequence_length, vocab_size)
 
         loss = None
         if labels is not None:
-            # Only compute loss on masked positions (labels != -100)
-            loss = F.cross_entropy(
-                logits.view(-1, logits.size(-1)),
-                labels.view(-1),
-                ignore_index=-100,
+            # 3. Implement the LLM2Vec Shift:
+            # We want logits at position i to be driven by hidden state at i-1.
+            # So, shift logits right (forward in time) by 1 step.
+            shift_logits = raw_logits[..., :-1, :].contiguous()
+            shift_labels = labels[..., 1:].contiguous()
+
+            # Now: shift_logits[:, i-1] comes from hidden_state[:, i-1] 
+            # and matches shift_labels[:, i-1] which holds the true token id for position i.
+            
+            loss_fct = torch.nn.CrossEntropyLoss(ignore_index=-100)
+            loss = loss_fct(
+                shift_logits.view(-1, shift_logits.size(-1)), 
+                shift_labels.view(-1)
             )
+        else:
+            shift_logits = raw_logits
 
         return MaskedLMOutput(
             loss=loss,
-            logits=logits,
+            logits=raw_logits, # Keep raw logits unshifted for standard inference/eval if needed
             hidden_states=outputs.hidden_states,
         )
