@@ -238,9 +238,11 @@ class MNTPTrainer(Trainer):
 
     def _remove_unused_columns(self, dataset, description=None):
         valid_columns = {"input_ids", "attention_mask", "labels", "special_tokens_mask"}
-        def filter_keys(example):
-            return {k: v for k, v in example.items() if k in valid_columns}
-        return dataset.map(filter_keys, batched=False)
+        # Instantly find columns to drop
+        columns_to_remove = [col for col in dataset.column_names if col not in valid_columns]
+        if columns_to_remove:
+            return dataset.remove_columns(columns_to_remove)
+        return dataset
 
     def _save(self, output_dir=None, state_dict=None):
         """FIXED: Cleanly serializes both LoRA layers and modules_to_save fragments without corruption."""
