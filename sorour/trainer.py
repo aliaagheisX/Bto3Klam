@@ -238,7 +238,6 @@ class MNTPTrainer(Trainer):
 
     def _remove_unused_columns(self, dataset, description=None):
         valid_columns = {"input_ids", "attention_mask", "labels", "special_tokens_mask"}
-        # Instantly find columns to drop
         columns_to_remove = [col for col in dataset.column_names if col not in valid_columns]
         if columns_to_remove:
             return dataset.remove_columns(columns_to_remove)
@@ -250,7 +249,6 @@ class MNTPTrainer(Trainer):
         os.makedirs(output_dir, exist_ok=True)
         logger.info(f"Saving safely to {output_dir}")
         
-        # Save structural weights cleanly via PEFT
         self.model.save_pretrained(output_dir, safe_serialization=True)
         if self.processing_class is not None:
             self.processing_class.save_pretrained(output_dir)
@@ -330,8 +328,6 @@ def run_training(cfg: TrainConfig, training_args: TrainingArguments):
     _seed_everything(seed)
     set_seed(seed)
 
-    # FIXED: Turn OFF automated tracking flags inside HF TrainingArguments
-    # This prevents the double initialization of WandB and restores your metrics stream!
     training_args.report_to = [] 
 
     if cfg.use_wandb:
@@ -368,10 +364,10 @@ def run_training(cfg: TrainConfig, training_args: TrainingArguments):
     )
     model = get_peft_model(model, lora_config)
     
-    # CRITICAL: Mark modules_to_save explicitly active for gradients
-    if hasattr(model, "base_model"):
-        model.base_model.model.embed_tokens.requires_grad_(True)
-        model.base_model.model.lm_head.requires_grad_(True)
+    # ── FIXED: Resolved attribute resolution routing issue here ────────────────
+    # We use standard HF get methods which PEFT safely wraps around modules_to_save.
+    model.get_input_embeddings().requires_grad_(True)
+    model.get_output_embeddings().requires_grad_(True)
 
     model.print_trainable_parameters()
 
@@ -406,19 +402,21 @@ def run_training(cfg: TrainConfig, training_args: TrainingArguments):
     train_result = trainer.train(resume_from_checkpoint=last_ckpt)
     trainer.save_model()
 
-    # FIXED: Safe structure peeling for merge_and_unload
+    # ── FIXED: Stripped duplicate .unload() call preventing merge crash ───────
     merged_dir = os.path.join(training_args.output_dir, "merged")
     logger.info("Merging adapter weights...")
     try:
-        # Resolve active adapter reference explicitly before unloading 
-        base_unwrapped = trainer.model.unload() 
+        # Calling merge_and_unload directly handles stripping and structural integration
         merged_model = trainer.model.merge_and_unload()
         merged_model.save_pretrained(merged_dir, safe_serialization=True)
         tokenizer.save_pretrained(merged_dir)
         logger.info(f"Successfully saved to {merged_dir}")
     except Exception as e:
         logger.warning(f"Merging failed directly. Fallback saving base state. Info: {e}")
-        merged_model = model.base_model.model
+        # Resolve reference safely without breaking if structural wrap changes
+        merged_model = getattr(model, "base_model", model)
+        if hasattr(merged_model, "model"):
+            merged_model = merged_model.model
 
     if cfg.push_to_hub and merged_model is not None:
         _push_merged_to_hub(
