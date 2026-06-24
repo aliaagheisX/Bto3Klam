@@ -11,7 +11,7 @@
     "lora_r": 16,
     "lora_alpha": 32,
     "lora_dropout": 0.05,
-    "optimizer_type": "adamw_only",
+    "optimizer_type": "adamw",
     "learning_rate": 2e-4,
     "weight_decay": 0.01,
     "adam_beta1": 0.9,
