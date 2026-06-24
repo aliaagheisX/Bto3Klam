@@ -1,6 +1,7 @@
 """
 trainer.py — Optimizer, scheduler, and training loop for MNTP.
 Fully debugged: Fixes double wandb logging, missing loss metrics, and PEFT save/merge states.
+Optimized: Resolved WandB metric missing error and fixed Embedding/LM_Head OOM issues.
 """
 
 import json
@@ -197,7 +198,7 @@ def _build_muon_adamw(model, cfg: TrainConfig) -> CombinedOptimizer:
     adamw_param_groups = []
     if adam_decay:
         adamw_param_groups.append({"params": adam_decay, "weight_decay": cfg.weight_decay, "lr": cfg.learning_rate})
-    if adam_no_decay:
+    if adamw_no_decay:
         adamw_param_groups.append({"params": adam_no_decay, "weight_decay": 0.0, "lr": cfg.learning_rate})
 
     if adamw_param_groups:
@@ -244,7 +245,7 @@ class MNTPTrainer(Trainer):
         return dataset
 
     def _save(self, output_dir=None, state_dict=None):
-        """FIXED: Cleanly serializes both LoRA layers and modules_to_save fragments without corruption."""
+        """FIXED: Cleanly serializes both LoRA layers without corruption."""
         output_dir = output_dir or self.args.output_dir
         os.makedirs(output_dir, exist_ok=True)
         logger.info(f"Saving safely to {output_dir}")
@@ -328,11 +329,12 @@ def run_training(cfg: TrainConfig, training_args: TrainingArguments):
     _seed_everything(seed)
     set_seed(seed)
 
-    training_args.report_to = [] 
-
+    # ── FIXED: Allow HF Trainer to report natively to WandB ──
     if cfg.use_wandb:
+        training_args.report_to = ["wandb"]
         _setup_wandb(cfg)
     else:
+        training_args.report_to = []
         os.environ["WANDB_DISABLED"] = "true"
 
     from modeling_lfm2_bi import Lfm2BiForMaskedLM
@@ -348,8 +350,9 @@ def run_training(cfg: TrainConfig, training_args: TrainingArguments):
         trust_remote_code=cfg.trust_remote_code,
     )
 
-    if len(tokenizer) > model.get_input_embeddings().weight.shape[0]:
-        model.resize_token_embeddings(len(tokenizer))
+    # ── FIXED: No vocabulary resize required since mask token reuses an existing token ──
+    # if len(tokenizer) > model.get_input_embeddings().weight.shape[0]:
+    #     model.resize_token_embeddings(len(tokenizer))
 
     # LoRA Configuration
     lora_config = LoraConfig(
@@ -360,14 +363,14 @@ def run_training(cfg: TrainConfig, training_args: TrainingArguments):
         bias="none",
         init_lora_weights="pissa",
         use_rslora=True,
-        modules_to_save=["embed_tokens", "lm_head"],
+        # ── FIXED: Stripped embed_tokens and lm_head from modules_to_save to resolve CUDA OOM ──
+        modules_to_save=None, 
     )
     model = get_peft_model(model, lora_config)
     
-    # ── FIXED: Resolved attribute resolution routing issue here ────────────────
-    # We use standard HF get methods which PEFT safely wraps around modules_to_save.
-    model.get_input_embeddings().requires_grad_(True)
-    model.get_output_embeddings().requires_grad_(True)
+    # ── FIXED: Removed manual embedding gradient overrides ──
+    # model.get_input_embeddings().requires_grad_(True)
+    # model.get_output_embeddings().requires_grad_(True)
 
     model.print_trainable_parameters()
 
@@ -402,18 +405,16 @@ def run_training(cfg: TrainConfig, training_args: TrainingArguments):
     train_result = trainer.train(resume_from_checkpoint=last_ckpt)
     trainer.save_model()
 
-    # ── FIXED: Stripped duplicate .unload() call preventing merge crash ───────
+    # Stripped duplicate .unload() call preventing merge crash
     merged_dir = os.path.join(training_args.output_dir, "merged")
     logger.info("Merging adapter weights...")
     try:
-        # Calling merge_and_unload directly handles stripping and structural integration
         merged_model = trainer.model.merge_and_unload()
         merged_model.save_pretrained(merged_dir, safe_serialization=True)
         tokenizer.save_pretrained(merged_dir)
         logger.info(f"Successfully saved to {merged_dir}")
     except Exception as e:
         logger.warning(f"Merging failed directly. Fallback saving base state. Info: {e}")
-        # Resolve reference safely without breaking if structural wrap changes
         merged_model = getattr(model, "base_model", model)
         if hasattr(merged_model, "model"):
             merged_model = merged_model.model
