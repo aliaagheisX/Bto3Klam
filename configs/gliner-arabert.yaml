@@ -1,0 +1,70 @@
+# GLiNER training config — mirrors experiments/2026-06-20_gliner-w-arabert/0-training.ipynb
+
+data:
+  train_path: data/processed/wojood_train_spans.json
+  val_path: data/processed/wojood_val_spans.json
+
+model:
+  model_name: aubmindlab/bert-base-arabertv02
+  name: gliner-arabert-base-v2
+  max_width: 12
+  hidden_size: 768
+  dropout: 0.4
+  fine_tune: true
+  subtoken_pooling: first
+  span_mode: markerV0
+
+training:
+  output_dir: experiments/2026-06-20_gliner-w-arabert/checkpoints/gliner-arabert-base-v2
+  learning_rate: 5.0e-5
+  weight_decay: 0.01
+  others_lr: 1.0e-4
+  others_weight_decay: 0.0
+  focal_loss_alpha: 0.25
+  focal_loss_gamma: 2.0
+  focal_loss_prob_margin: 0.0
+  negatives: 1.0
+  masking: global
+  per_device_train_batch_size: 8
+  per_device_eval_batch_size: 8
+  gradient_accumulation_steps: 2    # effective batch = 16
+  max_steps: 30000
+  max_grad_norm: 1.0
+  lr_scheduler_type: linear
+  warmup_steps: 3000                # ~10% of 30k
+  save_steps: 1000
+  save_total_limit: 3
+  load_best_model_at_end: true
+  metric_for_best_model: eval_loss
+  greater_is_better: false
+  logging_steps: 50
+  eval_steps: 500
+  eval_strategy: steps
+  report_to: wandb
+  run_name: gliner-arabert-base-v2
+  dataloader_num_workers: 4
+  wandb:
+    project: arabic-nlp-knowledge-graph
+    group: gliner-arabert
+    name: gliner-arabert-base-v2
+    tags:
+      - arabert
+      - focal
+      - scratch
+
+evaluation:
+  enabled: true
+  threshold: 0.5
+  batch_size: 32
+  multi_label: true
+  choose_by: null
+  max_samples: null
+  show_progress: false
+  log_prefix: eval_span
+  metrics:
+    - precision
+    - recall
+    - f1
+
+checkpoint:
+  resume_from: null        # e.g. experiments/2026-06-20_gliner-w-arabert/checkpoints/.../checkpoint-9000

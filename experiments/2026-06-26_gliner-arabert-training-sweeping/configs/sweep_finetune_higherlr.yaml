@@ -1,0 +1,61 @@
+# AI-GENERATED
+# Model  : Claude Sonnet 4.6
+# Date   : 2026-06-26
+# Prompt : continue sweep with higher lr ranges based on literature search;
+#          best run from f1u83i6p hit ceiling on both lr and others_lr;
+#          extend ranges per GLiNER paper (arXiv:2311.08526) and focal loss research
+#
+# Changes vs sweep_finetune.yaml:
+#   - learning_rate:      [5e-5, 1.5e-4]  (was [1e-5,  5e-5]  — both hit ceiling)
+#   - others_lr:          [5e-4, 2e-3]    (was [1e-4,  5e-4]  — hit ceiling at 4.72e-4)
+#   - focal_loss_gamma:   {3.0, 4.0}      (was {1,2,3} — 3 won, testing 4 per focal loss literature)
+#   - max_steps:          1000            (was 500    — more signal per trial)
+#   - eval_steps:         200             (was 100)
+#   - run_count:          12
+
+# Run with:
+#   conda run -n fast_env python -m scripts.sweep_gliner_finetune \
+#     experiments/2026-06-26_gliner-arabert-training-sweeping/configs/sweep_finetune_higherlr.yaml
+
+data:
+  root: data/processed
+
+model:
+  base_model: aubmindlab/bert-base-arabertv02
+  hidden_size: 768
+  fine_tune: true
+  dropout: 0.4
+  max_width: 12
+  subtoken_pooling: first
+  span_mode: markerV0
+
+wandb:
+  group: gliner-arabert-sweep-higherlr-2026-06-26
+
+search:
+  train_subset: 2000
+  max_steps: 1000
+  eval_steps: 200
+  batch_size: 8
+  seed: 42
+  warmup_steps: 100
+  weight_decay: 0.01
+  focal_loss_alpha: 0.25
+  negatives: 1.0
+  masking: global
+
+sweep_parameters:
+  learning_rate:
+    distribution: log_uniform_values
+    min: 5.0e-5
+    max: 1.5e-4
+  others_lr:
+    distribution: log_uniform_values
+    min: 5.0e-4
+    max: 2.0e-3
+  focal_loss_gamma:
+    values: [3.0, 4.0]
+
+sweep:
+  run: f1u83i6p
+  run_count: 12

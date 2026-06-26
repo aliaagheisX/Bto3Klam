@@ -2,7 +2,7 @@
 # Model  : Claude Sonnet 4.6
 # Date   : 2026-06-24
 # Prompt : Extract filter_nested_spans and evaluate_gile_model from experiments/2026-06-20_gliner-w-arabert/1-evaluation.ipynb into src/evaluation.py
-
+from gliner.model import BaseGLiNER
 from collections import defaultdict
 from tqdm.auto import tqdm
 
@@ -30,10 +30,7 @@ def filter_nested_spans(predictions, choose_by="length"):
     return sorted(filtered_preds, key=lambda x: x["start"])
 
 
-def evaluate_gile_model(
-    model,
-    val_data,
-    labels,
+def evaluate_gile_model( model: BaseGLiNER, val_data, labels,
     batch_size=32,
     threshold=0.5,
     analysis=True,

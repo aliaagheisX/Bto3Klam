@@ -1,0 +1,47 @@
+# Bayesian sweep config — GLiNER full fine-tuning (encoder + heads) with AraBERT
+# Run with: conda run -n fast_env python -m scripts.sweep_gliner_finetune \
+#             experiments/2026-06-26_gliner-arabert-training-sweeping/configs/sweep_finetune.yaml
+
+data:
+  root: data/processed
+
+model:
+  base_model: aubmindlab/bert-base-arabertv02
+  hidden_size: 768
+  fine_tune: true
+  dropout: 0.4
+  max_width: 12
+  subtoken_pooling: first
+  span_mode: markerV0
+
+wandb:
+  group: gliner-arabert-sweep-2026-06-26
+
+search:
+  train_subset: 2000     # random subset for speed — full set used in final run
+  max_steps: 500
+  eval_steps: 100
+  batch_size: 8
+  seed: 42
+  warmup_steps: 50
+  weight_decay: 0.01
+  focal_loss_alpha: 0.25  # fixed — sweep only gamma
+  negatives: 1.0
+  masking: global
+
+sweep_parameters:
+  learning_rate:
+    distribution: log_uniform_values
+    min: 1.0e-5
+    max: 5.0e-5
+  others_lr:
+    distribution: log_uniform_values
+    min: 1.0e-4
+    max: 5.0e-4
+  focal_loss_gamma:
+    values: [1.0, 2.0, 3.0]
+
+sweep:
+  create: true
+  run: null              # set to existing sweep ID to join as agent
+  run_count: 15          # W&B Bayesian + Hyperband will prune poor runs early

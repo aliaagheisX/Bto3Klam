@@ -1,0 +1,27 @@
+data:
+  root: data/processed
+model:
+  base_model: aubmindlab/bert-base-arabertv02
+  hidden_size: 768
+  fine_tune: true
+  dropout: 0.4
+  max_width: 12
+  subtoken_pooling: first
+  span_mode: markerV0
+training:
+  learning_rate: 4.500931845154785e-05
+  others_lr: 0.0004721867443717751
+  weight_decay: 0.01
+  focal_loss_alpha: 0.25
+  focal_loss_gamma: 3
+  negatives: 1.0
+  masking: global
+  batch_size: 8
+  gradient_accumulation_steps: 2
+  max_steps: 30000
+  eval_steps: 1000
+  warmup_steps: 3000
+  max_grad_norm: 1.0
+wandb:
+  project: arabic-nlp-knowledge-graph
+  group: gliner-arabert-final-2026-06-26
