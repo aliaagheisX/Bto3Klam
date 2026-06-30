@@ -98,6 +98,7 @@ def train(model_cfg: dict, checkpoint_cfg: dict, train_data: list, val_data: lis
     if not resume_from:
         model = GLiNER.from_config(model_cfg)
     else:
+        print("Start training from ", resume_from)
         model = GLiNER.from_pretrained(resume_from)
     
     kwargs = {k: v for k, v in training_cfg.items() if k != "wandb"}
