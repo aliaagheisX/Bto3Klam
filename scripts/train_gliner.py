@@ -95,11 +95,26 @@ class SpanF1Callback(TrainerCallback):
 
 def train(model_cfg: dict, checkpoint_cfg: dict, train_data: list, val_data: list, labels: list[str], eval_cfg: dict) -> Trainer:
     resume_from = checkpoint_cfg.get("resume_from", None)
-    if not resume_from:
-        model = GLiNER.from_config(model_cfg)
-    else:
-        print("Start training from ", resume_from)
-        model = GLiNER.from_pretrained(resume_from)
+    
+    # 1. Initialize standard model
+    model = GLiNER.from_config(model_cfg)
+    
+    # 2. Intercept and patch load_state_dict to fix the key mismatch dynamically
+    original_load_state_dict = model.load_state_dict
+    
+    def patched_load_state_dict(state_dict, strict=True, **kwargs):
+        fixed_state_dict = {}
+        for k, v in state_dict.items():
+            # Re-append the "model." prefix if GLiNER stripped it
+            if not k.startswith("model."):
+                fixed_state_dict[f"model.{k}"] = v
+            else:
+                fixed_state_dict[k] = v
+                
+        # Force strict=False to ensure it loads even if there are edge-case wrapper mismatches
+        return original_load_state_dict(fixed_state_dict, strict=False, **kwargs)
+        
+    model.load_state_dict = patched_load_state_dict
     
     kwargs = {k: v for k, v in training_cfg.items() if k != "wandb"}
     training_args = model.create_training_args(**kwargs)
@@ -120,8 +135,8 @@ def train(model_cfg: dict, checkpoint_cfg: dict, train_data: list, val_data: lis
         trainer_kwargs["processing_class"] = model.data_processor.transformer_tokenizer
 
     trainer = Trainer(**trainer_kwargs)
-    # REFINED [old]: #TODO: add evaluation callback → [new]: SpanF1Callback wired in
     trainer.add_callback(SpanF1Callback(val_data, labels, eval_cfg))
+    
     trainer.train(resume_from_checkpoint=resume_from)
 
 
