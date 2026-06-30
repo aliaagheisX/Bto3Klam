@@ -1,0 +1,22 @@
+# W&B hyperparameter sweep for GLiNER head-only training (frozen encoder)
+
+data:
+  root: data/processed
+
+model:
+  base_model: omarSorour123/lfm2.5_mntp_arabic
+
+wandb:
+  group: gliner-heads-sweep
+
+search:
+  train_subset: 2000   # 0 = full train set
+  max_steps: 1000
+  eval_steps: 100
+  batch_size: 8
+  seed: 42
+
+sweep:
+  create: true
+  run: null            # existing sweep ID to join as agent; null = do not run agent
+  run_count: 20        # max runs per agent

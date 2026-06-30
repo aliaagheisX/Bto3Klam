@@ -1,0 +1,141 @@
+# AI-GENERATED
+# Model  : Claude Sonnet 4.6
+# Date   : 2026-06-25
+# Prompt : write training script copied from experiments/2026-06-25_gliner-w-customer-encoder/0-training.ipynb;
+#          read config.yaml with data/model/training/evaluation/checkpoint sections;
+#          configurable span F1/precision/recall at validation steps via src/evaluation.py
+
+"""
+Train GLiNER from a YAML config.
+
+Usage:
+    uv run python -m scripts.train_gliner configs/gliner-lfm2.5_mntp_arabic.yaml
+
+Multi-GPU:
+    torchrun --nproc_per_node=2 -m scripts.train_gliner configs/gliner-lfm2.5_mntp_arabic.yaml
+"""
+import os
+import sys
+import json
+import yaml
+import wandb
+import transformers
+from pathlib import Path
+from gliner import GLiNER
+from gliner.training import Trainer
+from transformers import TrainerCallback, TrainerState, TrainerControl
+from src.evaluation import evaluate_gile_model
+
+
+
+def load_data(data_cfg: dict) -> tuple[list, list, list[str]]:
+    train_path = Path(data_cfg["train_path"])
+    val_path = Path(data_cfg["val_path"])
+
+    train_data = json.loads(train_path.read_text(encoding="utf-8"))
+    val_data = json.loads(val_path.read_text(encoding="utf-8"))
+
+    labels = list({e[-1] for sample in train_data for e in sample["ner"]})
+    val_data = [{**sample, "ner_labels": labels} for sample in val_data]
+    train_data = [{**sample, "ner_labels": labels} for sample in train_data]
+    
+    return train_data, val_data, labels
+
+
+
+def setup_wandb(training_cfg: dict, model_cfg: dict) -> None:
+    wandb_cfg = training_cfg.get("wandb", {})
+    if training_cfg.get("report_to") != "wandb":
+        return
+    # for multiprocessing
+    local_rank = int(os.environ.get("LOCAL_RANK", 0))
+    if local_rank != 0:
+        return
+
+    if wandb_cfg.get("project"):
+        os.environ["WANDB_PROJECT"] = wandb_cfg["project"]
+    if wandb_cfg.get("group"):
+        os.environ["WANDB_RUN_GROUP"] = wandb_cfg["group"]
+
+    wandb.init(
+        project=wandb_cfg.get("project", "arabic-nlp-knowledge-graph"),
+        name=wandb_cfg.get("name", model_cfg.get("name")),
+        tags=wandb_cfg.get("tags", []),
+        group=wandb_cfg.get("group"),
+    )
+
+
+
+class SpanF1Callback(TrainerCallback):
+    def __init__(self, val_data, labels, eval_cfg: dict):
+        self.val_data = val_data
+        self.labels = labels
+        self.batch_size = eval_cfg.get("batch_size", 32)
+        self.threshold = eval_cfg.get("threshold", 0.5)
+
+    def on_evaluate(self, args, state: TrainerState, control: TrainerControl, model, **kwargs):
+        if int(os.environ.get("LOCAL_RANK", 0)) != 0:
+            return
+        results = evaluate_gile_model(
+            model, self.val_data, self.labels,
+            batch_size=self.batch_size,
+            threshold=self.threshold,
+            analysis=False,
+        )
+        metrics = {
+            "eval/span_f1": results["f1"],
+            "eval/span_precision": results["precision"],
+            "eval/span_recall": results["recall"],
+        }
+        if wandb.run:
+            wandb.log(metrics, step=state.global_step)
+        print(f"Step {state.global_step} | F1={results['f1']:.4f}  P={results['precision']:.4f}  R={results['recall']:.4f}")
+
+
+
+def train(model_cfg: dict, checkpoint_cfg: dict, train_data: list, val_data: list, labels: list[str], eval_cfg: dict) -> Trainer:
+    model = GLiNER.from_config(model_cfg)
+    kwargs = {k: v for k, v in training_cfg.items() if k != "wandb"}
+    training_args = model.create_training_args(**kwargs)
+    
+    data_collator = model._create_data_collator()
+
+    trainer_kwargs = dict(
+        model=model,
+        args=training_args,
+        train_dataset=train_data,
+        eval_dataset=val_data,
+        data_collator=data_collator,
+    )
+
+    if transformers.__version__ < "5.0.0":
+        trainer_kwargs["tokenizer"] = model.data_processor.transformer_tokenizer
+    else:
+        trainer_kwargs["processing_class"] = model.data_processor.transformer_tokenizer
+
+    trainer = Trainer(**trainer_kwargs)
+    # REFINED [old]: #TODO: add evaluation callback → [new]: SpanF1Callback wired in
+    trainer.add_callback(SpanF1Callback(val_data, labels, eval_cfg))
+    resume_from = checkpoint_cfg.get("resume_from", None)
+    trainer.train(resume_from_checkpoint=resume_from)
+
+
+if __name__ == "__main__":
+    cfg_path = Path(sys.argv[1])
+    cfg = yaml.safe_load(cfg_path.read_text())
+
+    model_cfg = cfg["model"]
+    training_cfg = cfg["training"]
+    eval_cfg = cfg.get("evaluation", {})
+    checkpoint_cfg = cfg.get("checkpoint", {})
+    
+    
+    # 1. load data
+    train_data, val_data, labels = load_data(cfg["data"])
+    # 2. start wandb
+    setup_wandb(training_cfg, model_cfg)
+    # 3. train
+    train(model_cfg, checkpoint_cfg, train_data, val_data, labels, eval_cfg)
+    # 4. close wandb
+    if training_cfg.get("report_to") == "wandb" and int(os.environ.get("LOCAL_RANK", 0)) == 0:
+        wandb.finish()
