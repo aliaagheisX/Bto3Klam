@@ -94,7 +94,12 @@ class SpanF1Callback(TrainerCallback):
 
 
 def train(model_cfg: dict, checkpoint_cfg: dict, train_data: list, val_data: list, labels: list[str], eval_cfg: dict) -> Trainer:
-    model = GLiNER.from_config(model_cfg)
+    resume_from = checkpoint_cfg.get("resume_from", None)
+    if not resume_from:
+        model = GLiNER.from_config(model_cfg)
+    else:
+        model = GLiNER.from_pretrained(resume_from)
+    
     kwargs = {k: v for k, v in training_cfg.items() if k != "wandb"}
     training_args = model.create_training_args(**kwargs)
     
@@ -116,7 +121,6 @@ def train(model_cfg: dict, checkpoint_cfg: dict, train_data: list, val_data: lis
     trainer = Trainer(**trainer_kwargs)
     # REFINED [old]: #TODO: add evaluation callback → [new]: SpanF1Callback wired in
     trainer.add_callback(SpanF1Callback(val_data, labels, eval_cfg))
-    resume_from = checkpoint_cfg.get("resume_from", None)
     trainer.train(resume_from_checkpoint=resume_from)
 
 
