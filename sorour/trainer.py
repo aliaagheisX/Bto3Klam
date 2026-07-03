@@ -198,7 +198,9 @@ def _build_muon_adamw(model, cfg: TrainConfig) -> CombinedOptimizer:
     adamw_param_groups = []
     if adam_decay:
         adamw_param_groups.append({"params": adam_decay, "weight_decay": cfg.weight_decay, "lr": cfg.learning_rate})
-    if adamw_no_decay:
+        
+    # FIX: Changed 'adamw_no_decay' to 'adam_no_decay' here
+    if adam_no_decay:
         adamw_param_groups.append({"params": adam_no_decay, "weight_decay": 0.0, "lr": cfg.learning_rate})
 
     if adamw_param_groups:
@@ -209,7 +211,6 @@ def _build_muon_adamw(model, cfg: TrainConfig) -> CombinedOptimizer:
         logger.info("Optimizer: Muon exclusive mode active.")
 
     return CombinedOptimizer(muon_opt, adamw_opt)
-
 
 def build_scheduler(optimizer: Union[AdamW, CombinedOptimizer], cfg: TrainConfig, total_steps: int):
     warmup = cfg.warmup_steps if cfg.warmup_steps > 0 else int(total_steps * cfg.warmup_ratio)
