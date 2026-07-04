@@ -19,6 +19,7 @@ import sys
 import json
 import yaml
 import wandb
+import torch
 import transformers
 from pathlib import Path
 from gliner import GLiNER
@@ -104,28 +105,23 @@ class SpanF1Callback(TrainerCallback):
 
 
 def train(model_cfg: dict, checkpoint_cfg: dict, train_data: list, val_data: list, labels: list[str], eval_cfg: dict, early_stopping_cfg: dict) -> Trainer:
-    resume_from = checkpoint_cfg.get("resume_from", None)
+    resume_from = Path(checkpoint_cfg.get("resume_from", None))
     
-    # 1. Initialize standard model
     model = GLiNER.from_config(model_cfg)
-    
-    # 2. Intercept and patch load_state_dict to fix the key mismatch dynamically
-    original_load_state_dict = model.load_state_dict
-    
-    def patched_load_state_dict(state_dict, strict=True, **kwargs):
+    # ----------------------------------------------------
+    if resume_from:
+        state_dict = torch.load(resume_from  / "pytorch_model.bin", map_location="cpu", weights_only=True)
         fixed_state_dict = {}
         for k, v in state_dict.items():
-            # Re-append the "model." prefix if GLiNER stripped it
-            if not k.startswith("model."):
-                fixed_state_dict[f"model.{k}"] = v
-            else:
-                fixed_state_dict[k] = v
-                
-        # Force strict=False to ensure it loads even if there are edge-case wrapper mismatches
-        return original_load_state_dict(fixed_state_dict, strict=False, **kwargs)
-        
-    model.load_state_dict = patched_load_state_dict
-    
+            clean_key = k
+            # Strip DDP wrapper if it exists (from multi-GPU torchrun)
+            if clean_key.startswith("module."):
+                clean_key = clean_key.replace("module.", "", 1)
+            if not clean_key.startswith("model."):
+                clean_key = f"model.{clean_key}"
+            fixed_state_dict[clean_key] = v
+        model.load_state_dict(fixed_state_dict, strict=True)
+            
     kwargs = {k: v for k, v in training_cfg.items() if k != "wandb"}
     training_args = model.create_training_args(**kwargs)
     
