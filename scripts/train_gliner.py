@@ -61,7 +61,14 @@ class GLiNERTrainer(Trainer):
             
             print(f"Step {self.state.global_step} | F1={results['f1']:.4f}")
 
-        return self.accelerator.gather_for_metrics(metrics)
+        gathered_metrics = self.accelerator.gather_for_metrics(metrics)
+        # IMPORTANT: If gather_for_metrics returns a dict of tensors, 
+        # convert them to scalars so Trainer can compare them as floats.
+        for k, v in gathered_metrics.items():
+            if hasattr(v, "item"):
+                gathered_metrics[k] = v.item()
+                
+        return gathered_metrics
 
 def load_data(data_cfg: dict) -> tuple[list, list, list[str]]:
     train_path = Path(data_cfg["train_path"])
