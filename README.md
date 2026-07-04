@@ -1,6 +1,19 @@
 # Bto3Klam
 Research on NER and relation extraction for **Arabic Knowledge Graph** 
 
+# Evaluation
+## In Distribution
+using Wojood-Nested Data
+## OOD Distribution
+### Knooz
+- for genre
+     
+     (Politics, Economics, Finance, History, Law, Science, Health, Agriculture, Art, Sport)
+
+- for dialects
+     
+     (MSA, Syria, Palestine, Lebanon, S. Arabia, Oman, Yemen, Iraq, Kuwait, Egypt, Sudan, Libya, Tunisia, Algeria, Morocco, Mauritania)
+
 ## Folder Structure
 ```text
 Bto3Klam/

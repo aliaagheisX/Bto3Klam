@@ -66,5 +66,10 @@ evaluation:
     - recall
     - f1
 
+early_stopping:
+  enabled: false
+  patience: 3               # number of eval calls with no improvement before stopping
+  threshold: 0.0            # minimum change in metric_for_best_model to count as improvement
+
 checkpoint:
   resume_from: null        # e.g. experiments/2026-06-20_gliner-w-arabert/checkpoints/.../checkpoint-9000

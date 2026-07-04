@@ -23,7 +23,7 @@ import transformers
 from pathlib import Path
 from gliner import GLiNER
 from gliner.training import Trainer
-from transformers import TrainerCallback, TrainerState, TrainerControl
+from transformers import TrainerCallback, TrainerState, TrainerControl, EarlyStoppingCallback
 from src.evaluation import evaluate_gile_model
 
 
@@ -93,7 +93,7 @@ class SpanF1Callback(TrainerCallback):
 
 
 
-def train(model_cfg: dict, checkpoint_cfg: dict, train_data: list, val_data: list, labels: list[str], eval_cfg: dict) -> Trainer:
+def train(model_cfg: dict, checkpoint_cfg: dict, train_data: list, val_data: list, labels: list[str], eval_cfg: dict, early_stopping_cfg: dict) -> Trainer:
     resume_from = checkpoint_cfg.get("resume_from", None)
     
     # 1. Initialize standard model
@@ -136,7 +136,13 @@ def train(model_cfg: dict, checkpoint_cfg: dict, train_data: list, val_data: lis
 
     trainer = Trainer(**trainer_kwargs)
     trainer.add_callback(SpanF1Callback(val_data, labels, eval_cfg))
-    
+
+    if early_stopping_cfg.get("enabled", False):
+        trainer.add_callback(EarlyStoppingCallback(
+            early_stopping_patience=early_stopping_cfg.get("patience", 3),
+            early_stopping_threshold=early_stopping_cfg.get("threshold", 0.0),
+        ))
+
     trainer.train(resume_from_checkpoint=resume_from)
 
 
@@ -148,14 +154,15 @@ if __name__ == "__main__":
     training_cfg = cfg["training"]
     eval_cfg = cfg.get("evaluation", {})
     checkpoint_cfg = cfg.get("checkpoint", {})
-    
-    
+    early_stopping_cfg = cfg.get("early_stopping", {})
+
+
     # 1. load data
     train_data, val_data, labels = load_data(cfg["data"])
     # 2. start wandb
     setup_wandb(training_cfg, model_cfg)
     # 3. train
-    train(model_cfg, checkpoint_cfg, train_data, val_data, labels, eval_cfg)
+    train(model_cfg, checkpoint_cfg, train_data, val_data, labels, eval_cfg, early_stopping_cfg)
     # 4. close wandb
     if training_cfg.get("report_to") == "wandb" and int(os.environ.get("LOCAL_RANK", 0)) == 0:
         wandb.finish()
