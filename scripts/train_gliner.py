@@ -73,7 +73,7 @@ class SpanF1Callback(TrainerCallback):
         self.batch_size = eval_cfg.get("batch_size", 32)
         self.threshold = eval_cfg.get("threshold", 0.5)
 
-    def on_evaluate(self, args, state: TrainerState, control: TrainerControl, model, **kwargs):
+    def on_evaluate(self, args, state: TrainerState, control: TrainerControl, model, metrics=None, **kwargs):
         if int(os.environ.get("LOCAL_RANK", 0)) != 0:
             return
         results = evaluate_gile_model(
@@ -82,13 +82,18 @@ class SpanF1Callback(TrainerCallback):
             threshold=self.threshold,
             analysis=False,
         )
-        metrics = {
-            "eval/span_f1": results["f1"],
-            "eval/span_precision": results["precision"],
-            "eval/span_recall": results["recall"],
-        }
+        # feed span metrics back into Trainer's metrics dict so
+        # metric_for_best_model / EarlyStoppingCallback can select on them
+        if metrics is not None:
+            metrics["eval_span_f1"] = results["f1"]
+            metrics["eval_span_precision"] = results["precision"]
+            metrics["eval_span_recall"] = results["recall"]
         if wandb.run:
-            wandb.log(metrics, step=state.global_step)
+            wandb.log({
+                "eval/span_f1": results["f1"],
+                "eval/span_precision": results["precision"],
+                "eval/span_recall": results["recall"],
+            }, step=state.global_step)
         print(f"Step {state.global_step} | F1={results['f1']:.4f}  P={results['precision']:.4f}  R={results['recall']:.4f}")
 
 
