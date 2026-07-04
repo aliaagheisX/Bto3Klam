@@ -26,40 +26,7 @@ from gliner.training import Trainer
 from transformers import EarlyStoppingCallback
 from accelerate import PartialState
 from src.evaluation import evaluate_gile_model
-
-
-
-
-class GLiNERTrainer(Trainer):
-    def __init__(self, val_data_raw, labels, eval_cfg, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.val_data_raw = val_data_raw
-        self.gile_labels = labels
-        self.eval_cfg = eval_cfg
-
-    def evaluate(self, eval_dataset=None, ignore_keys=None, metric_key_prefix="eval"):
-        # 1. Run the standard Hugging Face evaluation (calculates standard validation loss)
-        metrics = super().evaluate(eval_dataset, ignore_keys, metric_key_prefix)
-        # 2. Run your custom GLiNER evaluation
-        # Only run the heavy lifting on the main process if it's not natively distributed
-        results = evaluate_gile_model(
-            self.model,
-            self.val_data_raw,
-            self.gile_labels,
-            batch_size=self.eval_cfg.get("batch_size", 32),
-            threshold=self.eval_cfg.get("threshold", 0.5),
-            multi_label=self.eval_cfg.get("multi_label", False),
-            choose_by=self.eval_cfg.get("choose_by", None),
-            analysis=False,
-        )
-
-        # 3. Inject custom metrics cleanly into the dictionary
-        metrics[f"{metric_key_prefix}_span_f1"] = results["f1"]
-        metrics[f"{metric_key_prefix}_span_precision"] = results["precision"]
-        metrics[f"{metric_key_prefix}_span_recall"] = results["recall"]
-        
-        return metrics
-    
+from transformers import TrainerCallback, TrainerState, TrainerControl, EarlyStoppingCallback
 
 def load_data(data_cfg: dict) -> tuple[list, list, list[str]]:
     train_path = Path(data_cfg["train_path"])
@@ -101,6 +68,43 @@ def setup_wandb(training_cfg: dict, model_cfg: dict) -> None:
 
 
 
+class SpanF1Callback(TrainerCallback):
+    def __init__(self, val_data, labels, eval_cfg: dict):
+        self.val_data = val_data
+        self.labels = labels
+        self.eval_cfg = eval_cfg
+
+    def on_evaluate(self, args, state: TrainerState, control: TrainerControl, model, metrics=None, **kwargs):
+        if not PartialState().is_main_process:
+            if metrics is not None:
+                metrics["eval_span_f1"] = 0.0
+                metrics["eval_span_precision"] = 0.0
+                metrics["eval_span_recall"] = 0.0
+            return
+        
+        results = evaluate_gile_model(
+            model, self.val_data, self.labels,
+            batch_size=self.eval_cfg.get("batch_size", 32),
+            threshold=self.eval_cfg.get("threshold", 0.5),
+            choose_by=None,
+            multi_label=False,
+            analysis=False,
+        )
+        # feed span metrics back into Trainer's metrics dict so
+        # metric_for_best_model / EarlyStoppingCallback can select on them
+        if metrics is not None:
+            metrics["eval_span_f1"] = results["f1"]
+            metrics["eval_span_precision"] = results["precision"]
+            metrics["eval_span_recall"] = results["recall"]
+        if wandb.run:
+            wandb.log({
+                "eval/span_f1": results["f1"],
+                "eval/span_precision": results["precision"],
+                "eval/span_recall": results["recall"],
+            }, step=state.global_step)
+        print(f"Step {state.global_step} | F1={results['f1']:.4f}  P={results['precision']:.4f}  R={results['recall']:.4f}")
+
+
 def train(training_cfg: dict, model_cfg: dict, checkpoint_cfg: dict, train_data: list, val_data: list, labels: list[str], eval_cfg: dict, early_stopping_cfg: dict) -> Trainer:
     resume_from = checkpoint_cfg.get("resume_from", None)
     
@@ -124,8 +128,9 @@ def train(training_cfg: dict, model_cfg: dict, checkpoint_cfg: dict, train_data:
     else:
         trainer_kwargs["processing_class"] = model.data_processor.transformer_tokenizer
     
-    trainer = GLiNERTrainer(val_data_raw=val_data, labels=labels, eval_cfg=eval_cfg,**trainer_kwargs)
-
+    trainer = Trainer(**trainer_kwargs)
+    trainer.add_callback(SpanF1Callback(val_data, labels, eval_cfg))
+    
     if early_stopping_cfg.get("enabled", False):
         trainer.add_callback(EarlyStoppingCallback(
             early_stopping_patience=early_stopping_cfg.get("patience", 3),
