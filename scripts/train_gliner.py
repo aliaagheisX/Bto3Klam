@@ -42,33 +42,24 @@ class GLiNERTrainer(Trainer):
         metrics = super().evaluate(eval_dataset, ignore_keys, metric_key_prefix)
         # 2. Run your custom GLiNER evaluation
         # Only run the heavy lifting on the main process if it's not natively distributed
-        if self.accelerator.is_main_process:
-            results = evaluate_gile_model(
-                self.model,
-                self.val_data_raw,
-                self.gile_labels,
-                batch_size=self.eval_cfg.get("batch_size", 32),
-                threshold=self.eval_cfg.get("threshold", 0.5),
-                multi_label=self.eval_cfg.get("multi_label", False),
-                choose_by=self.eval_cfg.get("choose_by", None),
-                analysis=False,
-            )
+        results = evaluate_gile_model(
+            self.model,
+            self.val_data_raw,
+            self.gile_labels,
+            batch_size=self.eval_cfg.get("batch_size", 32),
+            threshold=self.eval_cfg.get("threshold", 0.5),
+            multi_label=self.eval_cfg.get("multi_label", False),
+            choose_by=self.eval_cfg.get("choose_by", None),
+            analysis=False,
+        )
 
-            # 3. Inject custom metrics cleanly into the dictionary
-            metrics[f"{metric_key_prefix}_span_f1"] = results["f1"]
-            metrics[f"{metric_key_prefix}_span_precision"] = results["precision"]
-            metrics[f"{metric_key_prefix}_span_recall"] = results["recall"]
-            
-            print(f"Step {self.state.global_step} | F1={results['f1']:.4f}")
-
-        gathered_metrics = self.accelerator.gather_for_metrics(metrics)
-        # IMPORTANT: If gather_for_metrics returns a dict of tensors, 
-        # convert them to scalars so Trainer can compare them as floats.
-        for k, v in gathered_metrics.items():
-            if hasattr(v, "item"):
-                gathered_metrics[k] = v.item()
-                
-        return gathered_metrics
+        # 3. Inject custom metrics cleanly into the dictionary
+        metrics[f"{metric_key_prefix}_span_f1"] = results["f1"]
+        metrics[f"{metric_key_prefix}_span_precision"] = results["precision"]
+        metrics[f"{metric_key_prefix}_span_recall"] = results["recall"]
+        
+        return metrics
+    
 
 def load_data(data_cfg: dict) -> tuple[list, list, list[str]]:
     train_path = Path(data_cfg["train_path"])
