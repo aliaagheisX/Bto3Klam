@@ -105,12 +105,12 @@ class SpanF1Callback(TrainerCallback):
 
 
 def train(model_cfg: dict, checkpoint_cfg: dict, train_data: list, val_data: list, labels: list[str], eval_cfg: dict, early_stopping_cfg: dict) -> Trainer:
-    resume_from = Path(checkpoint_cfg.get("resume_from", None))
+    resume_from = checkpoint_cfg.get("resume_from", None)
     
     model = GLiNER.from_config(model_cfg)
     # ----------------------------------------------------
     if resume_from:
-        state_dict = torch.load(resume_from  / "pytorch_model.bin", map_location="cpu", weights_only=True)
+        state_dict = torch.load(Path(resume_from)  / "pytorch_model.bin", map_location="cpu", weights_only=True)
         fixed_state_dict = {}
         for k, v in state_dict.items():
             clean_key = k
