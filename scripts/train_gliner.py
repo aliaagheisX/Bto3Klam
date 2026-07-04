@@ -75,7 +75,12 @@ class SpanF1Callback(TrainerCallback):
 
     def on_evaluate(self, args, state: TrainerState, control: TrainerControl, model, metrics=None, **kwargs):
         if int(os.environ.get("LOCAL_RANK", 0)) != 0:
+            if metrics is not None:
+                metrics["eval_span_f1"] = 0.0
+                metrics["eval_span_precision"] = 0.0
+                metrics["eval_span_recall"] = 0.0
             return
+        
         results = evaluate_gile_model(
             model, self.val_data, self.labels,
             batch_size=self.batch_size,
