@@ -12,22 +12,56 @@ Usage:
     uv run python -m scripts.train_gliner configs/gliner-lfm2.5_mntp_arabic.yaml
 
 Multi-GPU:
-    torchrun --nproc_per_node=2 -m scripts.train_gliner configs/gliner-lfm2.5_mntp_arabic.yaml
+    accelerate launch -m scripts.train_gliner configs/gliner-lfm2.5_mntp_arabic.yaml
 """
 import os
 import sys
 import json
 import yaml
 import wandb
-import torch
 import transformers
 from pathlib import Path
 from gliner import GLiNER
 from gliner.training import Trainer
-from transformers import TrainerCallback, TrainerState, TrainerControl, EarlyStoppingCallback
+from transformers import EarlyStoppingCallback
+from accelerate import PartialState
 from src.evaluation import evaluate_gile_model
 
 
+
+
+class GLiNERTrainer(Trainer):
+    def __init__(self, val_data_raw, labels, eval_cfg, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.val_data_raw = val_data_raw
+        self.gile_labels = labels
+        self.eval_cfg = eval_cfg
+
+    def evaluate(self, eval_dataset=None, ignore_keys=None, metric_key_prefix="eval"):
+        # 1. Run the standard Hugging Face evaluation (calculates standard validation loss)
+        metrics = super().evaluate(eval_dataset, ignore_keys, metric_key_prefix)
+        # 2. Run your custom GLiNER evaluation
+        # Only run the heavy lifting on the main process if it's not natively distributed
+        if self.accelerator.is_main_process:
+            results = evaluate_gile_model(
+                self.model,
+                self.val_data_raw,
+                self.gile_labels,
+                batch_size=self.eval_cfg.get("batch_size", 32),
+                threshold=self.eval_cfg.get("threshold", 0.5),
+                multi_label=self.eval_cfg.get("multi_label", False),
+                choose_by=self.eval_cfg.get("choose_by", None),
+                analysis=False,
+            )
+
+            # 3. Inject custom metrics cleanly into the dictionary
+            metrics[f"{metric_key_prefix}_span_f1"] = results["f1"]
+            metrics[f"{metric_key_prefix}_span_precision"] = results["precision"]
+            metrics[f"{metric_key_prefix}_span_recall"] = results["recall"]
+            
+            print(f"Step {self.state.global_step} | F1={results['f1']:.4f}")
+
+        return self.accelerator.gather_for_metrics(metrics)
 
 def load_data(data_cfg: dict) -> tuple[list, list, list[str]]:
     train_path = Path(data_cfg["train_path"])
@@ -49,8 +83,8 @@ def setup_wandb(training_cfg: dict, model_cfg: dict) -> None:
     if training_cfg.get("report_to") != "wandb":
         return
     # for multiprocessing
-    local_rank = int(os.environ.get("LOCAL_RANK", 0))
-    if local_rank != 0:
+    # REFINED [old]: int(os.environ.get("LOCAL_RANK", 0)) != 0 → [new]: PartialState().is_main_process (accelerate)
+    if not PartialState().is_main_process:
         return
 
     if wandb_cfg.get("project"):
@@ -67,60 +101,12 @@ def setup_wandb(training_cfg: dict, model_cfg: dict) -> None:
 
 
 
-class SpanF1Callback(TrainerCallback):
-    def __init__(self, val_data, labels, eval_cfg: dict):
-        self.val_data = val_data
-        self.labels = labels
-        self.batch_size = eval_cfg.get("batch_size", 32)
-        self.threshold = eval_cfg.get("threshold", 0.5)
-
-    def on_evaluate(self, args, state: TrainerState, control: TrainerControl, model, metrics=None, **kwargs):
-        if int(os.environ.get("LOCAL_RANK", 0)) != 0:
-            if metrics is not None:
-                metrics["eval_span_f1"] = 0.0
-                metrics["eval_span_precision"] = 0.0
-                metrics["eval_span_recall"] = 0.0
-            return
-        
-        results = evaluate_gile_model(
-            model, self.val_data, self.labels,
-            batch_size=self.batch_size,
-            threshold=self.threshold,
-            analysis=False,
-        )
-        # feed span metrics back into Trainer's metrics dict so
-        # metric_for_best_model / EarlyStoppingCallback can select on them
-        if metrics is not None:
-            metrics["eval_span_f1"] = results["f1"]
-            metrics["eval_span_precision"] = results["precision"]
-            metrics["eval_span_recall"] = results["recall"]
-        if wandb.run:
-            wandb.log({
-                "eval/span_f1": results["f1"],
-                "eval/span_precision": results["precision"],
-                "eval/span_recall": results["recall"],
-            }, step=state.global_step)
-        print(f"Step {state.global_step} | F1={results['f1']:.4f}  P={results['precision']:.4f}  R={results['recall']:.4f}")
 
 
-
-def train(model_cfg: dict, checkpoint_cfg: dict, train_data: list, val_data: list, labels: list[str], eval_cfg: dict, early_stopping_cfg: dict) -> Trainer:
+def train(training_cfg: dict, model_cfg: dict, checkpoint_cfg: dict, train_data: list, val_data: list, labels: list[str], eval_cfg: dict, early_stopping_cfg: dict) -> Trainer:
     resume_from = checkpoint_cfg.get("resume_from", None)
     
     model = GLiNER.from_config(model_cfg)
-    # ----------------------------------------------------
-    if resume_from:
-        state_dict = torch.load(Path(resume_from)  / "pytorch_model.bin", map_location="cpu", weights_only=True)
-        fixed_state_dict = {}
-        for k, v in state_dict.items():
-            clean_key = k
-            # Strip DDP wrapper if it exists (from multi-GPU torchrun)
-            if clean_key.startswith("module."):
-                clean_key = clean_key.replace("module.", "", 1)
-            if not clean_key.startswith("model."):
-                clean_key = f"model.{clean_key}"
-            fixed_state_dict[clean_key] = v
-        model.load_state_dict(fixed_state_dict, strict=True)
             
     kwargs = {k: v for k, v in training_cfg.items() if k != "wandb"}
     training_args = model.create_training_args(**kwargs)
@@ -139,9 +125,8 @@ def train(model_cfg: dict, checkpoint_cfg: dict, train_data: list, val_data: lis
         trainer_kwargs["tokenizer"] = model.data_processor.transformer_tokenizer
     else:
         trainer_kwargs["processing_class"] = model.data_processor.transformer_tokenizer
-
-    trainer = Trainer(**trainer_kwargs)
-    trainer.add_callback(SpanF1Callback(val_data, labels, eval_cfg))
+    
+    trainer = GLiNERTrainer(val_data_raw=val_data, labels=labels, eval_cfg=eval_cfg,**trainer_kwargs)
 
     if early_stopping_cfg.get("enabled", False):
         trainer.add_callback(EarlyStoppingCallback(
@@ -168,7 +153,8 @@ if __name__ == "__main__":
     # 2. start wandb
     setup_wandb(training_cfg, model_cfg)
     # 3. train
-    train(model_cfg, checkpoint_cfg, train_data, val_data, labels, eval_cfg, early_stopping_cfg)
+    train(training_cfg, model_cfg, checkpoint_cfg, train_data, val_data, labels, eval_cfg, early_stopping_cfg)
     # 4. close wandb
-    if training_cfg.get("report_to") == "wandb" and int(os.environ.get("LOCAL_RANK", 0)) == 0:
+    # REFINED [old]: int(os.environ.get("LOCAL_RANK", 0)) == 0 → [new]: PartialState().is_main_process (accelerate)
+    if training_cfg.get("report_to") == "wandb" and PartialState().is_main_process:
         wandb.finish()
