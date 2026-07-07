@@ -18,6 +18,7 @@ import os
 import sys
 import json
 import yaml
+import torch
 import wandb
 import transformers
 from pathlib import Path
@@ -109,6 +110,12 @@ def train(training_cfg: dict, model_cfg: dict, checkpoint_cfg: dict, train_data:
     resume_from = checkpoint_cfg.get("resume_from", None)
     
     model = GLiNER.from_config(model_cfg)
+    
+    if resume_from:
+        resume_from_pth = Path(resume_from)
+        state_dict = torch.load(resume_from_pth / "pytorch_model.bin", weights="only", map_location="cpu")
+        state_dict = {f"model.{k}": v for k,v in state_dict.items()}
+        model.load_state_dict(state_dict)
             
     kwargs = {k: v for k, v in training_cfg.items() if k != "wandb"}
     training_args = model.create_training_args(**kwargs)
