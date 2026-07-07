@@ -113,7 +113,7 @@ def train(training_cfg: dict, model_cfg: dict, checkpoint_cfg: dict, train_data:
     
     if resume_from:
         resume_from_pth = Path(resume_from)
-        state_dict = torch.load(resume_from_pth / "pytorch_model.bin", weights="only", map_location="cpu")
+        state_dict = torch.load(resume_from_pth / "pytorch_model.bin", weights_only=True, map_location="cpu")
         state_dict = {f"model.{k}": v for k,v in state_dict.items()}
         model.load_state_dict(state_dict)
             
