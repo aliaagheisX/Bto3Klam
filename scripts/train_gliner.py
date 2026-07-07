@@ -37,7 +37,7 @@ def load_data(data_cfg: dict) -> tuple[list, list, list[str]]:
 
     labels = sorted({e[-1] for sample in train_data for e in sample["ner"]})
     val_data = [{**sample, "ner_labels": labels} for sample in val_data]
-    # train_data = [{**sample, "ner_labels": labels} for sample in train_data]
+    train_data = [{**sample, "ner_labels": labels} for sample in train_data]
     
     return train_data, val_data, labels
 
