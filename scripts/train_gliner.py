@@ -35,7 +35,7 @@ def load_data(data_cfg: dict) -> tuple[list, list, list[str]]:
     train_data = json.loads(train_path.read_text(encoding="utf-8"))
     val_data = json.loads(val_path.read_text(encoding="utf-8"))
 
-    sorted({e[-1] for sample in train_data for e in sample["ner"]})
+    labels = sorted({e[-1] for sample in train_data for e in sample["ner"]})
     val_data = [{**sample, "ner_labels": labels} for sample in val_data]
     # train_data = [{**sample, "ner_labels": labels} for sample in train_data]
     
