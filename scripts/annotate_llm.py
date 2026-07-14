@@ -9,9 +9,9 @@ from time import sleep
 dotenv.load_dotenv()
 
 
-BATCH_INSIDE_PROMPT_SZ = 5
+BATCH_INSIDE_PROMPT_SZ = 3
 BATCH_SZ = 5
-START_FORM_BATCH = 4
+START_FORM_BATCH = 1
 
 PROMPT_PATH = Path("src/prompts/annotating.txt")
 
@@ -35,15 +35,26 @@ def parse_response(content: str) -> list[dict]:
 async def process_batch(llm, template: str, sentences: list[tuple[int, str]]) -> list[dict]:
     prompt = build_prompt(template, sentences)
     response = await llm.ainvoke(prompt)
+    if isinstance(response.content, str):
+        return parse_response(response.content)
     return parse_response(response.content[0]['text'])
 
 
 async def main(input_path: Path, output_path: Path, model: str) -> None:
-    df = pd.read_parquet(input_path)
+    if str(input_path).endswith(".parquet"):
+        df = pd.read_parquet(input_path)
+    else:
+        df = pd.read_csv(input_path)
+        
     sentences = list(enumerate(df["clean_text"].tolist()))
 
     template = PROMPT_PATH.read_text(encoding="utf-8")
-    llm = init_chat_model(model=model, temperature=0)
+    llm = init_chat_model(
+        model="openai/gpt-oss-120b", # Use the exact model ID OpenRouter expects
+        model_provider="openai",     # Force LangChain to use the OpenAI integration
+        base_url="https://openrouter.ai/api/v1", # Point it to OpenRouter instead of OpenAI
+        temperature=0
+    )
 
     prompt_batches = [
         sentences[i:i + BATCH_INSIDE_PROMPT_SZ]
@@ -72,7 +83,7 @@ async def main(input_path: Path, output_path: Path, model: str) -> None:
 
 if __name__ == "__main__":
     asyncio.run(main(
-        input_path="data/raw/Arabic_Dialect_Identification/validation-30-sample-seed-17.parquet",
-        output_path=Path("data/raw/Arabic_Dialect_Identification/validation-annotation.jsonl"),
-        model="google_genai:gemini-3.5-flash",
+        input_path=Path("data/raw/Arabic_Dialect_Identification/val_filtered.csv"),
+        output_path=Path("data/raw/Arabic_Dialect_Identification/val_filtered_annotation.jsonl"),
+        model="openrouter:openai/gpt-oss-120b",
     ))

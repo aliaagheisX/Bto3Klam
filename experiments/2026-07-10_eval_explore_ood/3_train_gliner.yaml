@@ -1,0 +1,74 @@
+# AI-GENERATED
+# Model  : Claude Sonnet 4.6
+# Date   : 2026-07-14
+# Prompt : Create a new train_gliner config in experiments/2026-07-10_eval_explore_ood/
+#          based on the kaggle v3 config, with local data/processed/ paths,
+#          resume_from checkpoints/gliner-lmf2.5-v4, augmentation enabled, and OOD eval.
+data:
+  train_path: data/processed/wojood_train_spans.json
+  val_path: data/processed/wojood_val_spans.json
+
+model:
+  model_name: omarSorour123/lfm2.5_mntp_arabic
+  name: gliner-lfm2.5_mntp_arabic-base
+  max_width: 15
+  hidden_size: 512
+  dropout: 0.5
+  fine_tune: true
+  subtoken_pooling: first
+  span_mode: marker
+  max_len: 512
+
+training:
+  output_dir: experiments/2026-06-30_gliner-w-lmf2.5/checkpoints/gliner-lfm2.5_mntp_arabic-v3
+  learning_rate: 4.0e-5
+  weight_decay: 0.01
+  others_lr: 4.0e-4
+  others_weight_decay: 0.01
+  focal_loss_gamma: 3
+  label_smoothing_factor: 0.3
+
+  per_device_train_batch_size: 4
+  per_device_eval_batch_size: 4
+  gradient_accumulation_steps: 2
+
+  max_steps: 20000
+  save_steps: 10
+  eval_steps: 10
+  logging_steps: 10
+  save_total_limit: 3
+  load_best_model_at_end: true
+  metric_for_best_model: eval_span_f1
+  greater_is_better: true
+  eval_strategy: steps
+  report_to: wandb
+  run_name: gliner-lfm2.5_mntp_arabic-v4
+  dataloader_num_workers: 4
+  push_to_hub: true
+  hub_model_id: aliaagheis/gliner-lmf2.5-v4
+  hub_strategy: checkpoint
+  hub_private_repo: true
+  wandb:
+    project: arabic-nlp-knowledge-graph
+    group: gliner-lmf
+    name: gliner-lfm2.5_mntp_arabic-v4
+    tags:
+      - lfm2.5_mntp_arabic
+      - scratch
+
+evaluation:
+  enabled: true
+  threshold: 0.5
+  batch_size: 16
+  ood_path: data/processed/qadi_ood_val.json
+
+augmentation:
+  enabled: true
+  entity_type_to_entities: data/processed/entity_type_to_entities.json
+  aug_prob: 0.5
+  num_aug_prob: 0.5
+
+early_stopping:
+  enabled: true
+  patience: 200               # number of eval calls with no improvement before stopping
+  threshold: 0.1            # minimum change in metric_for_best_model to count as improvement
